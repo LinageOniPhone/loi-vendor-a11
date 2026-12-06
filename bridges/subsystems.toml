@@ -1,71 +1,287 @@
-# Subsystem bridge registry: maps private IPSW firmware -> Linux kernel -> Android 17 AIDL HAL
+# Apple A11 (iPhone X, d22/d221) subsystem bridge registry.
+#
+# Every bridge is grounded in the local Orchard catalog:
+#   orchard/features.toml                 feature vocabulary and states
+#   orchard/devices/{d22,d221}/device.toml per-board feature states (with dated evidence)
+#   orchard/devices/{d22,d221}/firmware.json firmware recipe outputs (lib/firmware/...)
+#   orchard/tools/catalog/feature-drivers.toml kernel drivers that imply a feature
+#
+# `sysfs` entries are relative to /sys; `loi-vendor-pack probe` reports which exist.
+#
+# `[bridge.orchard.<board>]` copies the catalog state verbatim; `loi-vendor-pack validate
+# --orchard <dir>` fails if it drifts. Firmware paths are relative to /vendor/firmware, which
+# mirrors Orchard's lib/firmware layout (the kernel's firmware_class.path points there).
+#
+# hal.status:
+#   advertised  - listed in etc/vintf/manifest.xml; `packages` are AOSP modules that implement it
+#                 (apple-a11-vendor.mk builds them). Needs >=1 feature "working" or "untested".
+#   software    - no VINTF HAL; a userspace fallback in `packages` stands in for the hardware.
+#   kernel-only - consumed straight from the kernel by the framework (evdev); no vendor HAL.
+#   withheld    - the HAL in `aidl` is NOT advertised; `reason` says what is missing.
+schema = 2
 
 [[bridge]]
-name = "gpu-display"
-firmware_dir = "vendor/firmware/apple/agx-g10"
-kernel_interface = "drm/kms (simpledrm + future apple-g10)"
-android_hal = "android.hardware.graphics.composer3"
-fallback = "swiftshader-cpu"
+name = "display"
+orchard_features = ["display", "screen_off", "backlight"]
+kernel_drivers = ["apple_dsi_bl", "simpledrm (iBoot-adopted framebuffer)"]
+firmware = []
+sysfs = ["class/drm", "class/backlight"]
+fallback = "none: without DRM/KMS there is no display"
+[bridge.orchard.d22]
+display = "untested"
+screen_off = "untested"
+backlight = "untested"
+[bridge.orchard.d221]
+display = "working"
+screen_off = "working"
+backlight = "working"
+[bridge.hal]
+status = "advertised"
+aidl = ["android.hardware.graphics.composer3", "android.hardware.graphics.allocator"]
+packages = [
+    "android.hardware.composer.hwc3-service.drm",
+    "android.hardware.graphics.allocator-service.minigbm",
+    "mapper.minigbm",
+]
 
 [[bridge]]
-name = "cpu-power"
-firmware_dir = "vendor/firmware/apple/aop-pmp"
-kernel_interface = "cpufreq/eas + apple-smc"
-android_hal = "android.hardware.power"
-fallback = "default-governor"
+name = "gpu"
+orchard_features = ["gpu_desktop"]
+kernel_drivers = ["t8015 GPU driver (linux#119): firmware boots, compute jobs only"]
+firmware = ["apple/gfx-t8015.bin"]
+sysfs = ["class/drm"]
+fallback = "ANGLE over SwiftShader Vulkan (vulkan.pastel) until geometry/fragment jobs land"
+[bridge.orchard.d22]
+gpu_desktop = "missing"
+[bridge.orchard.d221]
+gpu_desktop = "missing"
+[bridge.hal]
+status = "software"
+aidl = []
+packages = ["libEGL_angle", "libGLESv1_CM_angle", "libGLESv2_angle", "vulkan.pastel"]
+reason = "G10P firmware runs compute only; no drawing path, so GLES/Vulkan are software"
+
+[[bridge]]
+name = "power-suspend"
+orchard_features = ["suspend", "resume"]
+kernel_drivers = ["apple_cpuidle (enter_s2idle)", "apple PMGR power domains"]
+firmware = ["apple/pmp-t8015.bin"]
+sysfs = ["power/mem_sleep", "power/state", "power/wakeup_count", "power/wake_lock", "class/wakeup"]
+fallback = "stay awake (no suspend)"
+[bridge.orchard.d22]
+suspend = "untested"
+resume = "untested"
+[bridge.orchard.d221]
+suspend = "working"
+resume = "working"
+[bridge.hal]
+status = "advertised"
+aidl = ["android.hardware.power"]
+packages = ["android.hardware.power-service.example"]
+
+[[bridge]]
+name = "battery-health"
+orchard_features = ["battery", "charging", "charging_control"]
+kernel_drivers = ["macsmc_power", "macsmc_hwmon"]
+firmware = []
+sysfs = ["class/power_supply"]
+fallback = "battery level unknown"
+[bridge.orchard.d22]
+battery = "untested"
+charging = "missing"
+charging_control = "missing"
+[bridge.orchard.d221]
+battery = "working"
+charging = "missing"
+charging_control = "missing"
+[bridge.hal]
+status = "advertised"
+aidl = ["android.hardware.health"]
+packages = ["android.hardware.health-service.example"]
 
 [[bridge]]
 name = "wifi"
-firmware_dir = "vendor/firmware/brcm"
-kernel_interface = "brcmfmac"
-android_hal = "android.hardware.wifi"
-fallback = "usb-ncm"
+orchard_features = ["wifi"]
+kernel_drivers = ["brcmfmac", "pci_pwrctrl_apple_wifi"]
+firmware = []
+sysfs = ["bus/pci/drivers/brcmfmac"]
+fallback = "usb_network (NCM over Lightning)"
+[bridge.board_firmware]
+d22 = [
+    "brcm/brcmfmac4357-pcie.apple,herculese.bin",
+    "brcm/brcmfmac4357-pcie.apple,herculese.clm_blob",
+    "brcm/brcmfmac4357-pcie.apple,herculese.txcap_blob",
+    "brcm/brcmfmac4357-pcie.apple,herculese-GINS-m-4.3.txt",
+    "brcm/brcmfmac4357-pcie.apple,herculese-GINS-m-5.1.txt",
+    "brcm/brcmfmac4357-pcie.apple,herculese-GINS-m-5.3.txt",
+    "brcm/brcmfmac4357-pcie.apple,herculese-GINS-u-4.3.txt",
+    "brcm/brcmfmac4357-pcie.apple,herculese-GINS-u-5.1.txt",
+    "brcm/brcmfmac4357-pcie.apple,herculese-GINS-u-6.1.txt",
+]
+d221 = [
+    "brcm/brcmfmac4357-pcie.apple,herculesk.bin",
+    "brcm/brcmfmac4357-pcie.apple,herculesk.clm_blob",
+    "brcm/brcmfmac4357-pcie.apple,herculesk.txcap_blob",
+    "brcm/brcmfmac4357-pcie.apple,herculesk-GINS-m-4.3.txt",
+    "brcm/brcmfmac4357-pcie.apple,herculesk-GINS-m-5.1.txt",
+    "brcm/brcmfmac4357-pcie.apple,herculesk-GINS-m-5.3.txt",
+    "brcm/brcmfmac4357-pcie.apple,herculesk-GINS-u-4.3.txt",
+    "brcm/brcmfmac4357-pcie.apple,herculesk-GINS-u-5.1.txt",
+    "brcm/brcmfmac4357-pcie.apple,herculesk-GINS-u-6.1.txt",
+]
+[bridge.orchard.d22]
+wifi = "untested"
+[bridge.orchard.d221]
+wifi = "working"
+[bridge.hal]
+status = "advertised"
+aidl = ["android.hardware.wifi"]
+packages = ["android.hardware.wifi-service", "wpa_supplicant", "wpa_supplicant.conf"]
 
 [[bridge]]
 name = "bluetooth"
-firmware_dir = "vendor/firmware/brcm"
-kernel_interface = "hci_bcm"
-android_hal = "android.hardware.bluetooth"
+orchard_features = ["bluetooth_input", "bluetooth_audio"]
+kernel_drivers = ["hci_uart (serdev, BCM4357B1 on UART1)"]
+firmware = []
+sysfs = ["class/bluetooth"]
 fallback = "none"
+[bridge.board_firmware]
+d22 = ["brcm/BCM.apple,d22.hcd", "brcm/BCM.apple,d22-MUR.hcd", "brcm/BCM.apple,d22-USI.hcd"]
+d221 = ["brcm/BCM.apple,d221.hcd", "brcm/BCM.apple,d221-MUR.hcd", "brcm/BCM.apple,d221-USI.hcd"]
+[bridge.orchard.d22]
+bluetooth_input = "untested"
+bluetooth_audio = "working"
+[bridge.orchard.d221]
+bluetooth_input = "untested"
+bluetooth_audio = "working"
+[bridge.hal]
+status = "advertised"
+aidl = ["android.hardware.bluetooth"]
+packages = ["android.hardware.bluetooth-service.default"]
+
+[[bridge]]
+name = "sensors-imu"
+orchard_features = ["accelerometer", "gyroscope", "light_sensor"]
+kernel_drivers = ["apple_aop_accel", "apple_aop_gyro"]
+firmware = ["apple/aop-t8015.bin", "apple/aop-t8015-ext.bin"]
+sysfs = ["bus/iio/devices"]
+fallback = "no auto-rotate"
+[bridge.orchard.d22]
+accelerometer = "working"
+gyroscope = "working"
+light_sensor = "missing"
+[bridge.orchard.d221]
+accelerometer = "working"
+gyroscope = "working"
+light_sensor = "missing"
+[bridge.hal]
+status = "withheld"
+aidl = ["android.hardware.sensors"]
+packages = []
+reason = "IIO accel/gyro work in Linux, but no IIO-backed ISensors implementation is packaged here; the AOSP default service only reports fake sensors"
+
+[[bridge]]
+name = "touch-buttons"
+orchard_features = ["touch", "buttons"]
+kernel_drivers = ["apple_hidspi_ts", "macsmc-input"]
+firmware = [
+    "apple/d221-touch-C1R1FC0,1.bin",
+    "apple/d221-touch-C1R1FC0,2.bin",
+    "apple/d221-touch-C1R1FC0,2-W3.bin",
+]
+sysfs = ["class/input"]
+fallback = "USB/Bluetooth input"
+[bridge.orchard.d22]
+touch = "untested"
+buttons = "working"
+[bridge.orchard.d221]
+touch = "working"
+buttons = "working"
+[bridge.hal]
+status = "kernel-only"
+aidl = []
+packages = []
+reason = "InputFlinger reads evdev directly"
 
 [[bridge]]
 name = "audio-mic"
-firmware_dir = "vendor/firmware/apple/audio"
-kernel_interface = "alsa-soc / pipewire"
-android_hal = "android.hardware.audio.core"
-fallback = "stub-audio"
+orchard_features = ["audio_output", "audio_input"]
+kernel_drivers = []
+firmware = []
+sysfs = ["class/sound"]  # probe reports any ALSA card that appears
+fallback = "none (Bluetooth audio works in Linux but needs an audio HAL in Android)"
+[bridge.orchard.d22]
+audio_output = "missing"
+audio_input = "missing"
+[bridge.orchard.d221]
+audio_output = "missing"
+audio_input = "missing"
+[bridge.hal]
+status = "withheld"
+aidl = ["android.hardware.audio.core"]
+packages = []
+reason = "no MCA/codec (snd_soc_apple_mca, cs42l*) driver bound on T8015 for speakers or microphones"
 
 [[bridge]]
 name = "camera-isp"
-firmware_dir = "vendor/firmware/apple/isp"
-kernel_interface = "v4l2 / libcamera"
-android_hal = "android.hardware.camera.provider"
-fallback = "external-v4l2"
+orchard_features = ["camera"]
+kernel_drivers = []
+firmware = []
+sysfs = ["class/video4linux"]
+fallback = "none"
+[bridge.orchard.d22]
+camera = "missing"
+[bridge.orchard.d221]
+camera = "missing"
+[bridge.hal]
+status = "withheld"
+aidl = ["android.hardware.camera.provider"]
+packages = []
+reason = "no H10ISP driver or ISP firmware recipe in Orchard; usb_host is missing too, so no external V4L2 camera"
 
 [[bridge]]
 name = "haptics"
-firmware_dir = "vendor/firmware/apple/haptics"
-kernel_interface = "evdev-ff"
-android_hal = "android.hardware.vibrator"
-fallback = "noop-vibrator"
+orchard_features = []
+kernel_drivers = []
+firmware = []
+sysfs = []
+fallback = "none"
+[bridge.hal]
+status = "withheld"
+aidl = ["android.hardware.vibrator"]
+packages = []
+reason = "Orchard has no haptics feature, Taptic Engine driver or firmware recipe output"
 
 [[bridge]]
-name = "gps-gnss"
-firmware_dir = "vendor/firmware/apple/baseband-gnss"
-kernel_interface = "qmi/mbim/nmea-serial"
-android_hal = "android.hardware.gnss"
-fallback = "network-location"
-
-[[bridge]]
-name = "sensors"
-firmware_dir = "vendor/firmware/apple/aop-pmp"
-kernel_interface = "iio"
-android_hal = "android.hardware.sensors"
-fallback = "iio-poll"
+name = "cellular-gnss"
+orchard_features = ["cellular"]
+kernel_drivers = []
+firmware = []
+sysfs = []
+fallback = "Wi-Fi network location only"
+[bridge.orchard.d22]
+cellular = "missing"
+[bridge.orchard.d221]
+cellular = "missing"
+[bridge.hal]
+status = "withheld"
+aidl = ["android.hardware.gnss", "android.hardware.radio.modem"]
+packages = []
+reason = "GNSS lives in the baseband; no baseband transport or driver exists"
 
 [[bridge]]
 name = "video-codec"
-firmware_dir = "vendor/firmware/apple/ave"
-kernel_interface = "v4l2-stateless"
-android_hal = "android.hardware.media.c2"
-fallback = "sw-codec2"
+orchard_features = ["video_decode_hevc"]
+kernel_drivers = []
+firmware = []
+sysfs = []
+fallback = "AOSP software Codec2 (system image)"
+[bridge.orchard.d22]
+video_decode_hevc = "missing"
+[bridge.orchard.d221]
+video_decode_hevc = "missing"
+[bridge.hal]
+status = "withheld"
+aidl = ["android.hardware.media.c2"]
+packages = []
+reason = "no apple_vxd/AVE driver bound on T8015"

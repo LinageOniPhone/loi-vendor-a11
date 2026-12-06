@@ -1,0 +1,313 @@
+//! Fixture tests over the real tree and mutated copies of it.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use tempfile::TempDir;
+
+use crate::probe::Probe;
+use crate::registry::{REGISTRY_PATH, Registry};
+use crate::stage::stage;
+use crate::validate::{problems, validate};
+use crate::vendor::{FSTAB_PATH, INIT_PATH, MAKEFILE_PATH, UEVENTD_PATH, VINTF_PATH};
+
+const TREE_FILES: [&str; 6] = [
+    REGISTRY_PATH,
+    VINTF_PATH,
+    MAKEFILE_PATH,
+    FSTAB_PATH,
+    INIT_PATH,
+    UEVENTD_PATH,
+];
+
+fn repo() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn write(path: &Path, text: impl AsRef<[u8]>) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+/// A copy of the vendor tree that a test may mutate.
+fn tree_copy() -> TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    for rel in TREE_FILES {
+        write(&tmp.path().join(rel), fs::read(repo().join(rel)).unwrap());
+    }
+    tmp
+}
+
+fn edit(root: &Path, rel: &str, from: &str, to: &str) {
+    let path = root.join(rel);
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains(from), "{rel} lacks {from:?}");
+    fs::write(&path, text.replacen(from, to, 1)).unwrap();
+}
+
+fn assert_problem(root: &Path, needle: &str) {
+    let (_, p) = problems(root, None).unwrap();
+    assert!(
+        p.iter().any(|x| x.contains(needle)),
+        "expected a problem containing {needle:?}, got {p:#?}"
+    );
+}
+
+#[test]
+fn shipped_tree_is_consistent() {
+    let s = validate(repo(), None).unwrap();
+    assert_eq!(
+        s.advertised,
+        [
+            "android.hardware.bluetooth",
+            "android.hardware.graphics.allocator",
+            "android.hardware.graphics.composer3",
+            "android.hardware.health",
+            "android.hardware.power",
+            "android.hardware.wifi",
+        ]
+    );
+    for planned in [
+        "android.hardware.audio.core",
+        "android.hardware.camera.provider",
+        "android.hardware.vibrator",
+        "android.hardware.gnss",
+        "android.hardware.radio.modem",
+    ] {
+        assert!(
+            s.withheld.iter().any(|w| w == planned),
+            "{planned} not planned"
+        );
+    }
+}
+
+#[test]
+fn shipped_tree_matches_sibling_orchard_checkout() {
+    let orchard = repo().join("../orchard");
+    if !orchard.join("features.toml").is_file() {
+        eprintln!("skipping: no Orchard checkout at {}", orchard.display());
+        return;
+    }
+    validate(repo(), Some(&orchard)).unwrap();
+}
+
+#[test]
+fn withheld_hal_in_vintf_is_rejected() {
+    let t = tree_copy();
+    edit(
+        t.path(),
+        VINTF_PATH,
+        "</manifest>",
+        "<hal format=\"aidl\"><name>android.hardware.audio.core</name></hal></manifest>",
+    );
+    assert_problem(t.path(), "audio.core, which is withheld");
+}
+
+#[test]
+fn missing_and_extra_packages_are_rejected() {
+    let t = tree_copy();
+    edit(
+        t.path(),
+        MAKEFILE_PATH,
+        "    vulkan.pastel \\\n",
+        "    android.hardware.vibrator-service.example \\\n",
+    );
+    assert_problem(t.path(), "PRODUCT_PACKAGES is missing vulkan.pastel");
+    assert_problem(t.path(), "vibrator-service.example, which no bridge ships");
+}
+
+#[test]
+fn advertising_without_a_driver_is_rejected() {
+    let t = tree_copy();
+    edit(
+        t.path(),
+        REGISTRY_PATH,
+        "status = \"withheld\"\naidl = [\"android.hardware.vibrator\"]\npackages = []",
+        "status = \"advertised\"\naidl = [\"android.hardware.vibrator\"]\npackages = [\"x\"]",
+    );
+    assert_problem(
+        t.path(),
+        "haptics: hal.status = advertised needs an Orchard feature",
+    );
+}
+
+#[test]
+fn fstab_must_use_planner_labels() {
+    let t = tree_copy();
+    let fstab = t.path().join(FSTAB_PATH);
+    let text = fs::read_to_string(&fstab).unwrap();
+    let text: String = text
+        .lines()
+        .filter(|l| !l.contains(" /system "))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    fs::write(
+        &fstab,
+        text + "/dev/block/by-name/loi_boot /boot vfat ro wait\n",
+    )
+    .unwrap();
+    assert_problem(t.path(), "no /system entry");
+    assert_problem(t.path(), "loi_boot belongs to Orchard");
+}
+
+#[test]
+fn orchard_drift_is_reported() {
+    let orchard = tempfile::tempdir().unwrap();
+    let reg = Registry::load(repo()).unwrap();
+    let mut vocab = String::new();
+    for f in reg.bridge.iter().flat_map(|b| &b.orchard_features) {
+        vocab += &format!("{f} = \"x\"\n");
+    }
+    write(&orchard.path().join("features.toml"), vocab);
+    for board in ["d22", "d221"] {
+        let mut device = String::from("[features]\n");
+        for b in &reg.bridge {
+            for (f, state) in b.orchard.get(board).into_iter().flatten() {
+                device += &format!("{f} = \"{state}\"\n");
+            }
+        }
+        if board == "d22" {
+            device = device.replace("suspend = \"untested\"", "suspend = \"working\"");
+        }
+        write(
+            &orchard.path().join(format!("devices/{board}/device.toml")),
+            device,
+        );
+        let outputs: Vec<String> = reg
+            .firmware_for(board)
+            .filter(|fw| !fw.starts_with("apple/gfx"))
+            .map(|fw| format!("{{\"destination\":\"lib/firmware/{fw}\"}}"))
+            .collect();
+        write(
+            &orchard
+                .path()
+                .join(format!("devices/{board}/firmware.json")),
+            format!("{{\"outputs\":[{}]}}", outputs.join(",")),
+        );
+    }
+    let (_, p) = problems(repo(), Some(orchard.path())).unwrap();
+    assert!(
+        p.iter()
+            .any(|x| x.contains("d22.suspend is Some(\"untested\") here but Some(\"working\")"))
+    );
+    assert!(
+        p.iter()
+            .any(|x| x.contains("d221 firmware apple/gfx-t8015.bin is not an output"))
+    );
+    assert_eq!(p.len(), 3, "{p:#?}");
+}
+
+fn bundle(board: &str, files: &[&str], listed: &[&str]) -> TempDir {
+    let b = tempfile::tempdir().unwrap();
+    for f in files {
+        write(&b.path().join("vendor/firmware").join(f), b"blob");
+    }
+    let blobs: String = listed
+        .iter()
+        .map(|f| format!("[[blobs]]\nvendor_path = \"/vendor/firmware/{f}\"\nsha256 = \"00\"\n"))
+        .collect();
+    write(
+        &b.path().join("firmware-manifest.toml"),
+        format!("schema = 1\nboard_id = \"{board}\"\nprivate_only = true\n{blobs}"),
+    );
+    b
+}
+
+#[test]
+fn stage_installs_vendor_paths_and_bundle() {
+    let fw = "brcm/BCM.apple,d221.hcd";
+    let b = bundle("d221", &[fw], &[fw]);
+    let out = tempfile::tempdir().unwrap();
+    let r = stage(repo(), out.path(), Some(b.path())).unwrap();
+    for rel in [
+        "etc/ueventd.rc",
+        "etc/fstab.apple_a11",
+        "etc/init/init.apple_a11.rc",
+        "etc/vintf/manifest.xml",
+        "firmware/brcm/BCM.apple,d221.hcd",
+    ] {
+        assert!(out.path().join(rel).is_file(), "{rel} not staged");
+    }
+    assert_eq!((r.config_files, r.firmware_files), (4, 1));
+    assert_eq!(r.board.as_deref(), Some("d221"));
+    assert!(
+        r.missing_firmware
+            .iter()
+            .any(|f| f == "apple/gfx-t8015.bin")
+    );
+    assert!(!r.missing_firmware.iter().any(|f| f == fw));
+}
+
+#[test]
+fn stage_rejects_foreign_or_incomplete_bundles() {
+    let out = tempfile::tempdir().unwrap();
+    let foreign = bundle("j42d", &["apple/x.bin"], &[]);
+    assert!(stage(repo(), out.path(), Some(foreign.path())).is_err());
+    let incomplete = bundle("d22", &["apple/pmp-t8015.bin"], &["apple/aop-t8015.bin"]);
+    let err = stage(repo(), out.path(), Some(incomplete.path())).unwrap_err();
+    assert!(err.to_string().contains("bundle lacks"), "{err}");
+}
+
+fn fake_sysroot() -> (TempDir, PathBuf) {
+    let t = tempfile::tempdir().unwrap();
+    let s = t.path().to_path_buf();
+    write(
+        &s.join("sys/firmware/devicetree/base/compatible"),
+        b"apple,d221\0apple,t8015\0apple,arm-platform\0",
+    );
+    write(&s.join("sys/class/drm/card0/dev"), "226:0");
+    write(&s.join("sys/class/drm/renderD128/dev"), "226:128");
+    write(&s.join("sys/power/state"), "freeze mem");
+    write(&s.join("sys/power/mem_sleep"), "[s2idle]");
+    write(&s.join("sys/power/wakeup_count"), "7");
+    write(&s.join("sys/class/wakeup/wakeup0/name"), "macsmc-input");
+    write(
+        &s.join("sys/bus/iio/devices/iio:device0/name"),
+        "apple-aop-accel",
+    );
+    write(&s.join("sys/class/input/input0/capabilities/ff"), "0");
+    write(
+        &s.join("sys/class/input/input1/capabilities/ff"),
+        "107030000 0",
+    );
+    write(&s.join("sys/class/input/input1/name"), "taptic");
+    write(&s.join("vendor/firmware/apple/aop-t8015.bin"), "x");
+    fs::create_dir_all(s.join("sys/class/video4linux")).unwrap();
+    (t, s)
+}
+
+#[test]
+fn probe_reports_nodes_from_a_sysfs_fixture() {
+    let (_t, root) = fake_sysroot();
+    let reg = Registry::load(repo()).unwrap();
+    let probe = Probe::new(&root);
+    assert_eq!(probe.board(), Some("d221"));
+    let f = probe.run(&reg, probe.board());
+    let get = |group: &str, item: &str| {
+        f.iter()
+            .find(|x| x.group == group && x.item == item)
+            .unwrap_or_else(|| panic!("no finding {group}/{item}"))
+    };
+    assert!(get("display", "class/drm").present);
+    assert!(!get("audio-mic", "class/sound").present);
+    assert!(
+        !get("camera-isp", "class/video4linux").present,
+        "empty class dir"
+    );
+    assert!(get("nodes", "drm cards").present);
+    assert!(!get("nodes", "alsa cards").present);
+    assert!(!get("nodes", "video4linux").present);
+    assert_eq!(get("nodes", "input force-feedback").detail, "input1=taptic");
+    assert_eq!(
+        get("nodes", "iio devices").detail,
+        "iio:device0=apple-aop-accel"
+    );
+    assert!(get("power", "mem_sleep has s2idle").present);
+    assert!(!get("power", "wake_lock").present);
+    assert!(get("firmware", "apple/aop-t8015.bin").present);
+    assert!(!get("firmware", "brcm/BCM.apple,d221.hcd").present);
+    assert!(
+        !f.iter().any(|x| x.item.contains("herculese")),
+        "d22 firmware probed on d221"
+    );
+}

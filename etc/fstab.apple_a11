@@ -1,6 +1,16 @@
-# Apple A11 (iPhone X) Project Treble fstab — APFS is never listed or touched
-# <src>                       <mnt_point>   <type>  <mnt_flags>                                 <fs_mgr_flags>
-/dev/block/by-name/loi_vendor   /vendor       ext4    ro,barrier=1                                wait,first_stage_mount
-/dev/block/by-name/loi_boot     /boot_efi     vfat    ro,umask=0022                               wait
-/dev/block/by-name/loi_userdata /data         ext4    noatime,nosuid,nodev,barrier=1,errors=panic wait,check,formattable
-/dev/block/zram0                none          swap    defaults                                    zramsize=50%
+# Apple A11 (iPhone X d22/d221) fstab. APFS is never listed or touched.
+# Shared by first-stage init (ramdisk /fstab.apple_a11, needs androidboot.hardware=apple_a11)
+# and second-stage init (/vendor/etc/fstab.apple_a11). Labels are the GPT partition names
+# written by the loi partition planner; ueventd creates /dev/block/by-name/<label> for the
+# disk named in androidboot.boot_devices.
+#   loi_system   DPS ARM64 root holding the raw GSI system image (erofs or ext4)
+#   loi_vendor   ext4 vendor image built from this tree
+#   loi_userdata ext4
+# loi_boot (XBOOTLDR, FAT32) belongs to the Orchard boot path and is never mounted by Android.
+# Two /system lines: first-stage mount tries them in order, so either GSI flavour boots.
+# <src>                         <mnt_point>  <type>  <mnt_flags>                                  <fs_mgr_flags>
+/dev/block/by-name/loi_system   /system      erofs   ro                                           wait,first_stage_mount
+/dev/block/by-name/loi_system   /system      ext4    ro,barrier=1                                 wait,first_stage_mount
+/dev/block/by-name/loi_vendor   /vendor      ext4    ro,barrier=1                                 wait,first_stage_mount
+/dev/block/by-name/loi_userdata /data        ext4    noatime,nosuid,nodev,barrier=1,errors=panic  wait,check,formattable
+/dev/block/zram0                none         swap    defaults                                     zramsize=50%

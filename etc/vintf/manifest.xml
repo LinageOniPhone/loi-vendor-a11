@@ -1,3 +1,7 @@
+<!-- Apple A11 (iPhone X d22/d221) device manifest.
+     Generated from bridges/subsystems.toml: only bridges with hal.status = "advertised".
+     Withheld (no implementation yet): audio.core, camera.provider, vibrator, gnss,
+     radio, sensors, media.c2. `loi-vendor-pack validate` keeps the two in sync. -->
 <manifest version="7.0" type="device" target-level="202604">
     <hal format="aidl">
         <name>android.hardware.graphics.allocator</name>
@@ -10,9 +14,14 @@
         <fqname>IComposer/default</fqname>
     </hal>
     <hal format="aidl">
-        <name>android.hardware.audio.core</name>
-        <version>2</version>
-        <fqname>IModule/default</fqname>
+        <name>android.hardware.power</name>
+        <version>5</version>
+        <fqname>IPower/default</fqname>
+    </hal>
+    <hal format="aidl">
+        <name>android.hardware.health</name>
+        <version>3</version>
+        <fqname>IHealth/default</fqname>
     </hal>
     <hal format="aidl">
         <name>android.hardware.wifi</name>
@@ -23,35 +32,5 @@
         <name>android.hardware.bluetooth</name>
         <version>1</version>
         <fqname>IBluetoothHci/default</fqname>
-    </hal>
-    <hal format="aidl">
-        <name>android.hardware.camera.provider</name>
-        <version>3</version>
-        <fqname>ICameraProvider/external/0</fqname>
-    </hal>
-    <hal format="aidl">
-        <name>android.hardware.vibrator</name>
-        <version>2</version>
-        <fqname>IVibrator/default</fqname>
-    </hal>
-    <hal format="aidl">
-        <name>android.hardware.gnss</name>
-        <version>2</version>
-        <fqname>IGnss/default</fqname>
-    </hal>
-    <hal format="aidl">
-        <name>android.hardware.power</name>
-        <version>5</version>
-        <fqname>IPower/default</fqname>
-    </hal>
-    <hal format="aidl">
-        <name>android.hardware.sensors</name>
-        <version>2</version>
-        <fqname>ISensors/default</fqname>
-    </hal>
-    <hal format="aidl">
-        <name>android.hardware.health</name>
-        <version>3</version>
-        <fqname>IHealth/default</fqname>
     </hal>
 </manifest>

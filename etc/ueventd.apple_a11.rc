@@ -1,26 +1,15 @@
-# Device node permissions for Apple A11 Linux-to-Android HAL bridges
-firmware_directories /vendor/firmware/ /vendor/firmware/brcm/ /vendor/firmware/apple/
+# Device node permissions for the Apple A11 bridges in bridges/subsystems.toml.
+# Only nodes of bridges that have a kernel driver on T8015 are listed; Bluetooth uses
+# in-kernel hci_uart (serdev), so no tty node is exposed.
+firmware_directories /vendor/firmware/
 
-# Display & GPU DRM nodes
+# display + gpu (DRM/KMS, software GLES/Vulkan render nodes)
 /dev/dri/card*            0660   system     graphics
 /dev/dri/renderD*         0666   system     graphics
 /dev/dma_heap/system      0444   system     system
 
-# Audio & Microphone (ALSA)
-/dev/snd/*                0660   system     audio
-
-# Camera / ISP / Video Codec (V4L2)
-/dev/video*               0660   media      camera
-/dev/media*               0660   media      camera
-/dev/v4l-subdev*          0660   media      camera
-
-# Touch, Keys, Mute Switch, Haptics (evdev / FF)
+# touch-buttons (apple_hidspi_ts, macsmc-input)
 /dev/input/event*         0660   root       input
 
-# Bluetooth & GNSS/Baseband serial bridges
-/dev/ttySAC*              0660   bluetooth  bluetooth
-/dev/ttyUSB*              0660   gps        gps
-/dev/cdc-wdm*             0660   radio      radio
-
-# IIO Sensors (Accelerometer, Gyroscope, Ambient Light)
+# sensors-imu (AOP IIO accel/gyro; HAL withheld)
 /dev/iio:device*          0660   system     system

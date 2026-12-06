@@ -1,43 +1,63 @@
-# Android 17 / LineageOS 24 Treble init script for Apple A11 (iPhone X d22 / d221)
+# Android 17 / LineageOS 24 Treble init script for Apple A11 (iPhone X d22 / d221).
+# Each block names the bridge in bridges/subsystems.toml it serves.
 
 on early-init
-    # Expose private IPSW firmware staged under /vendor/firmware to the Linux kernel
+    # Firmware from the Orchard recipe is staged under /vendor/firmware with the same
+    # layout as Orchard's lib/firmware (apple/gfx-t8015.bin, brcm/brcmfmac4357-pcie.*, ...)
     write /sys/module/firmware_class/parameters/path /vendor/firmware
-    mount debugfs debugfs /sys/kernel/debug mode=0755
 
 on init
-    # Graphics bridge defaults: switch to native hardware GLES/Vulkan once A11 G10 DRM driver binds
+    # display: drm_hwcomposer + minigbm over DRM/KMS
     setprop ro.hardware.hwcomposer drm
     setprop ro.hardware.gralloc minigbm
-    setprop ro.hardware.egl swiftshader
+    # gpu: drawing is not in the T8015 GPU driver yet (Orchard gpu_desktop = missing),
+    # so GLES is ANGLE over SwiftShader Vulkan (vulkan.pastel)
+    setprop ro.hardware.egl angle
     setprop ro.hardware.vulkan pastel
-    setprop ro.sf.lcd_density 458
     setprop debug.hwui.renderer skiagl
 
-    # CPU / memory tuning for iPhone X (3 GiB RAM, 16 KiB pages)
+    # power-suspend: T8015 has no firmware sleep state, so Android's "mem" maps to s2idle,
+    # the path Orchard verified on d221 (untested on d22, and on Android on either board).
+    # AOSP system_suspend autosleeps through /sys/power/wakeup_count + /sys/power/state once
+    # no wakelock is held; the backoff keeps a failing resume from spinning.
+    write /sys/power/mem_sleep s2idle
+    setprop suspend.short_suspend_threshold_millis 2000
+    setprop suspend.max_sleep_time_millis 60000
+    setprop suspend.base_sleep_time_millis 100
+    setprop suspend.backoff_multiplier 2
+    setprop suspend.failed_suspend_backoff_enabled true
+    setprop suspend.short_suspend_backoff_enabled true
+
+    # Memory tuning for iPhone X (3 GiB RAM, 16 KiB pages)
     setprop ro.lmk.use_psi true
     setprop ro.config.low_ram false
 
 on fs
+    # /system and /vendor are first_stage_mount entries; this mounts the rest
     mount_all /vendor/etc/fstab.apple_a11 --early
 
 on late-fs
     mount_all /vendor/etc/fstab.apple_a11 --late
 
 on post-fs-data
+    # wifi / bluetooth
     mkdir /data/vendor/wifi 0770 wifi wifi
     mkdir /data/vendor/wifi/wpa 0770 wifi wifi
+    mkdir /data/vendor/wifi/wpa/sockets 0770 wifi wifi
     mkdir /data/vendor/bluetooth 0770 bluetooth bluetooth
-    mkdir /data/vendor/audio 0770 audio audio
-    mkdir /data/vendor/camera 0770 cameraserver audio
-    mkdir /data/vendor/gnss 0770 gps gps
     setprop vold.post_fs_data_done 1
 
 on boot
-    # Enable USB ADB + NCM tethering over Lightning
+    swapon_all /vendor/etc/fstab.apple_a11
+
+    # USB ADB + NCM over Lightning (Orchard usb_network)
     setprop sys.usb.configfs 1
     setprop persist.sys.usb.config adb
 
-    # Load Broadcom Wi-Fi/BT kernel modules once /vendor/firmware/brcm is mounted
-    insmod /vendor/lib/modules/brcmutil.ko
-    insmod /vendor/lib/modules/brcmfmac.ko
+# power-suspend kill switch for bring-up: `setprop persist.vendor.apple_a11.suspend 0` holds a
+# kernel wakelock (needs CONFIG_PM_WAKELOCKS) so the device never enters s2idle.
+on property:persist.vendor.apple_a11.suspend=0
+    write /sys/power/wake_lock apple_a11_nosuspend
+
+on property:persist.vendor.apple_a11.suspend=1
+    write /sys/power/wake_unlock apple_a11_nosuspend
