@@ -9,8 +9,8 @@ use serde::Deserialize;
 
 use crate::registry::{BOARDS, FEATURE_STATES, HalStatus, Registry, SCHEMA};
 use crate::vendor::{
-    self, FSTAB_PATH, INIT_PATH, MAKEFILE_PATH, Makefile, Partition, TREE_PATH, UEVENTD_PATH,
-    VINTF_PATH,
+    self, BOARD_PATH, FSTAB_PATH, INIT_PATH, MAKEFILE_PATH, Makefile, Partition, SEPOLICY_DIR,
+    TREE_PATH, UEVENTD_PATH, VINTF_PATH,
 };
 
 /// Partition labels written by loi-cli's planner, with the mount point Android uses.
@@ -22,6 +22,13 @@ pub const FSTAB_LABELS: [(&str, &str); 3] = [
 /// The Orchard XBOOTLDR partition; Android must never mount it.
 pub const BOOT_LABEL: &str = "loi_boot";
 pub const FIRMWARE_DIR: &str = "/vendor/firmware";
+/// HAL services that system/sepolicy/vendor/file_contexts already labels (android-17.0.0_r2).
+pub const AOSP_LABELLED_SERVICES: [&str; 2] = [
+    "android.hardware.bluetooth-service.default",
+    "android.hardware.wifi-service",
+];
+/// UDC of the T8015 dwc2 gadget controller (t8015.dtsi usbdev@230100000).
+pub const USB_CONTROLLER: &str = "230100000.usbdev";
 
 #[derive(Debug)]
 pub struct Summary {
@@ -51,6 +58,13 @@ pub fn problems(root: &Path, orchard: Option<&Path>) -> Result<(Registry, Vec<St
     );
     check_fstab(&read(root, FSTAB_PATH)?, &mut p);
     check_init(&read(root, INIT_PATH)?, &read(root, UEVENTD_PATH)?, &mut p);
+    check_board(&read(root, BOARD_PATH)?, &mut p);
+    check_sepolicy(
+        &reg,
+        &read(root, &format!("{SEPOLICY_DIR}/file_contexts"))?,
+        &read(root, &format!("{SEPOLICY_DIR}/genfs_contexts"))?,
+        &mut p,
+    );
     if let Some(orchard) = orchard {
         check_orchard(&reg, orchard, &mut p)?;
     }
@@ -255,11 +269,6 @@ fn check_makefile(root: &Path, reg: &Registry, mk: &Makefile, p: &mut Vec<String
             p.push(format!("{MAKEFILE_PATH}: must install {src} to {part:?}"));
         }
     }
-    if !mk.mentions(&format!("DEVICE_MANIFEST_FILE := {TREE_PATH}/{VINTF_PATH}")) {
-        p.push(format!(
-            "{MAKEFILE_PATH}: document `DEVICE_MANIFEST_FILE := {TREE_PATH}/{VINTF_PATH}`"
-        ));
-    }
     if !mk.mentions("$(TARGET_COPY_OUT_VENDOR)/firmware") {
         p.push(format!(
             "{MAKEFILE_PATH}: firmware is never installed to {FIRMWARE_DIR}"
@@ -321,9 +330,25 @@ fn check_init(init: &str, ueventd: &str, p: &mut Vec<String>) {
             "/sys/power/mem_sleep s2idle",
             "select s2idle (the only T8015 sleep state)",
         ),
+        (
+            "mount functionfs adb /dev/usb-ffs/adb",
+            "mount adbd's FunctionFS",
+        ),
     ] {
         if !init.contains(needle) {
             p.push(format!("{INIT_PATH}: must {why}"));
+        }
+    }
+    if !init.contains(&format!("setprop sys.usb.controller {USB_CONTROLLER}")) {
+        p.push(format!(
+            "{INIT_PATH}: must set sys.usb.controller to {USB_CONTROLLER}"
+        ));
+    }
+    for line in init.lines().map(str::trim) {
+        if let Some(prop) = line.strip_prefix("setprop ro.") {
+            p.push(format!(
+                "{INIT_PATH}: vendor_init cannot set ro.{prop}; use PRODUCT_VENDOR_PROPERTIES"
+            ));
         }
     }
     if !ueventd
@@ -333,6 +358,65 @@ fn check_init(init: &str, ueventd: &str, p: &mut Vec<String>) {
         p.push(format!(
             "{UEVENTD_PATH}: firmware_directories must include {FIRMWARE_DIR}/"
         ));
+    }
+}
+
+/// Board settings: the VINTF manifest and vendor sepolicy must come from this tree.
+fn check_board(text: &str, p: &mut Vec<String>) {
+    for needle in [
+        format!("LOI_A11_VENDOR_PATH := {TREE_PATH}"),
+        format!("DEVICE_MANIFEST_FILE := $(LOI_A11_VENDOR_PATH)/{VINTF_PATH}"),
+        format!("BOARD_VENDOR_SEPOLICY_DIRS += $(LOI_A11_VENDOR_PATH)/{SEPOLICY_DIR}"),
+    ] {
+        if !text.lines().any(|l| l.trim() == needle) {
+            p.push(format!("{BOARD_PATH}: missing `{needle}`"));
+        }
+    }
+}
+
+/// Labels every fstab partition and every HAL service binary this tree ships.
+fn check_sepolicy(reg: &Registry, file_contexts: &str, genfs: &str, p: &mut Vec<String>) {
+    let fc = format!("{SEPOLICY_DIR}/file_contexts");
+    let mut paths = BTreeSet::new();
+    for line in file_contexts.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let ctx = fields.last().copied().unwrap_or_default();
+        if !(2..=3).contains(&fields.len()) || !ctx.starts_with("u:object_r:") {
+            p.push(format!("{fc}: malformed line `{line}`"));
+            continue;
+        }
+        if !paths.insert(fields[0].replace('\\', "")) {
+            p.push(format!("{fc}: {} is labelled twice", fields[0]));
+        }
+    }
+    for (label, _) in FSTAB_LABELS {
+        if !paths.contains(&format!("/dev/block/by-name/{label}")) {
+            p.push(format!("{fc}: no label for /dev/block/by-name/{label}"));
+        }
+    }
+    for pkg in reg.packages() {
+        let service = pkg.starts_with("android.hardware.") && pkg.contains("-service");
+        let suffix = format!("/bin/hw/{pkg}");
+        if service
+            && !AOSP_LABELLED_SERVICES.contains(&pkg)
+            && !paths.iter().any(|path| path.ends_with(&suffix))
+        {
+            p.push(format!("{fc}: HAL service {pkg} has no exec label"));
+        }
+    }
+    for line in genfs.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() != 4 || fields[0] != "genfscon" || !fields[2].starts_with('/') {
+            p.push(format!(
+                "{SEPOLICY_DIR}/genfs_contexts: malformed line `{line}`"
+            ));
+        }
     }
 }
 

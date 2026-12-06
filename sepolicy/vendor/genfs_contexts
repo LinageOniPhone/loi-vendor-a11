@@ -1,0 +1,10 @@
+# sysfs paths derived from t8015.dtsi at the pinned Orchard kernel (Linux 7.3-rc1).
+# Platform devices are named <unit-address>.<node-name> under /devices/platform/soc.
+# Run `loi-vendor-pack probe --genfs` on a booted phone to print the real paths and
+# compare them with this file before switching SELinux to enforcing.
+
+# Battery and charger: smc@236000100 adds its MFD cells with PLATFORM_DEVID_NONE.
+genfscon sysfs /devices/platform/soc/236000100.smc/macsmc-power/power_supply  u:object_r:sysfs_batteryinfo:s0
+
+# USB device controller (usbdev@230100000 under bus@230000000), read by init for sys.usb.controller.
+genfscon sysfs /devices/platform/soc/230000000.bus/230100000.usbdev/udc        u:object_r:sysfs_udc:s0

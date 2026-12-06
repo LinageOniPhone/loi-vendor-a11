@@ -1,7 +1,7 @@
 # Apple A11 (iPhone X d22/d221) vendor layer. Inherit from the device tree:
 #   $(call inherit-product, vendor/apple/a11/apple-a11-vendor.mk)
-# and keep `DEVICE_MANIFEST_FILE := vendor/apple/a11/etc/vintf/manifest.xml` in BoardConfig
-# (the VINTF manifest is assembled by the build, not copied, so it is not listed below).
+# Board settings (DEVICE_MANIFEST_FILE, BOARD_VENDOR_SEPOLICY_DIRS) live in
+# BoardConfigVendor.mk; the VINTF manifest is assembled by the build, not copied.
 # `loi-vendor-pack validate` checks this file against bridges/subsystems.toml.
 
 LOI_A11_VENDOR_PATH := vendor/apple/a11
@@ -40,3 +40,20 @@ ifneq ($(wildcard $(LOI_A11_FIRMWARE_DIR)/brcm $(LOI_A11_FIRMWARE_DIR)/apple),)
 PRODUCT_COPY_FILES += \
     $(call find-copy-subdir-files,*,$(LOI_A11_FIRMWARE_DIR),$(TARGET_COPY_OUT_VENDOR)/firmware)
 endif
+
+# Vendor properties. Kept here rather than in init: vendor_init may not set ro.* or
+# the suspend daemon's properties.
+PRODUCT_VENDOR_PROPERTIES += \
+    ro.hardware.hwcomposer=drm \
+    ro.hardware.gralloc=minigbm \
+    ro.hardware.egl=angle \
+    ro.hardware.vulkan=pastel \
+    debug.hwui.renderer=skiagl \
+    ro.lmk.use_psi=true \
+    ro.config.low_ram=false \
+    suspend.short_suspend_threshold_millis=2000 \
+    suspend.max_sleep_time_millis=60000 \
+    suspend.base_sleep_time_millis=100 \
+    suspend.backoff_multiplier=2 \
+    suspend.failed_suspend_backoff_enabled=true \
+    suspend.short_suspend_backoff_enabled=true

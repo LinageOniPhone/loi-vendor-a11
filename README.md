@@ -99,3 +99,26 @@ devicetree or `--board`, each expected firmware file under `/vendor/firmware`.
 
 CI runs `cargo fmt -- --check`, `cargo test --locked` and
 `cargo clippy --all-targets --locked -- -D warnings`.
+
+## SELinux policy
+
+`sepolicy/vendor/` holds the vendor policy. `BoardConfigVendor.mk` adds it with
+`BOARD_VENDOR_SEPOLICY_DIRS`, and the device tree includes that file.
+
+- **`file_contexts`:**
+  - the three `loi_*` partitions (with a new `vendor_block_device` type, since AOSP has none);
+  - `/dev/dri`, which AOSP leaves unlabelled;
+  - the composer, allocator, health and power services that AOSP's generic policy doesn't label;
+  - the same-process gralloc, ANGLE and SwiftShader libraries.
+- **`genfs_contexts`:** the battery and USB controller sysfs paths, derived from `t8015.dtsi`.
+- **Allow rules:** the composer and allocator get DRM and dma-buf heap access; health gets the battery.
+
+`tools/check-sepolicy.sh <system/sepolicy> [checkpolicy]` compiles the policy the way the Android build does, against `android-17.0.0_r2`. It needs AOSP's `checkpolicy`, which knows Android-only policy capabilities. The script fails on any undefined type, syntax error or neverallow violation. `.github/workflows/sepolicy.yml` builds AOSP's `checkpolicy` and runs the script on every policy change.
+
+Before switching to enforcing, run `loi-vendor-pack probe --genfs` on a booted phone. It prints `genfscon` lines for the real `power_supply`, `udc`, `backlight` and `wakeup` paths of that boot, to compare with `genfs_contexts`.
+
+`validate` also checks:
+
+- every fstab partition and every shipped HAL service is labelled;
+- init sets no `ro.*` properties (those live in `PRODUCT_VENDOR_PROPERTIES`);
+- init creates the USB gadget, mounts adbd's FunctionFS and sets `sys.usb.controller=230100000.usbdev`.

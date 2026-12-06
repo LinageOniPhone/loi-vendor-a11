@@ -52,6 +52,9 @@ enum Command {
         /// Board to check firmware for (default: from the devicetree)
         #[arg(long, value_parser = ["d22", "d221"])]
         board: Option<String>,
+        /// Print genfscon lines for this boot's real sysfs paths instead of the report
+        #[arg(long)]
+        genfs: bool,
     },
 }
 
@@ -94,12 +97,19 @@ fn main() -> Result<()> {
             root,
             sysroot,
             board,
+            genfs,
         } => {
             let reg = registry::Registry::load(&root)?;
             let p = probe::Probe::new(&sysroot);
             let board = board.or_else(|| p.board().map(str::to_owned));
             if !sysroot.is_dir() {
                 bail!("{} is not a directory", sysroot.display());
+            }
+            if genfs {
+                for line in p.genfs() {
+                    println!("{line}");
+                }
+                return Ok(());
             }
             probe::print(&p.run(&reg, board.as_deref()), board.as_deref(), &sysroot);
         }

@@ -1,0 +1,10 @@
+# Apple A11 (iPhone X d22/d221) board settings owned by the vendor layer.
+# Include from the device tree's BoardConfig:
+#   include vendor/apple/a11/BoardConfigVendor.mk
+# `loi-vendor-pack validate` checks this file; tools/check-sepolicy.sh compiles
+# sepolicy/vendor against AOSP's platform policy.
+
+LOI_A11_VENDOR_PATH := vendor/apple/a11
+
+DEVICE_MANIFEST_FILE := $(LOI_A11_VENDOR_PATH)/etc/vintf/manifest.xml
+BOARD_VENDOR_SEPOLICY_DIRS += $(LOI_A11_VENDOR_PATH)/sepolicy/vendor

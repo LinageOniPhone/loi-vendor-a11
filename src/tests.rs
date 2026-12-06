@@ -9,15 +9,19 @@ use crate::probe::Probe;
 use crate::registry::{REGISTRY_PATH, Registry};
 use crate::stage::stage;
 use crate::validate::{problems, validate};
-use crate::vendor::{FSTAB_PATH, INIT_PATH, MAKEFILE_PATH, UEVENTD_PATH, VINTF_PATH};
+use crate::vendor::{BOARD_PATH, FSTAB_PATH, INIT_PATH, MAKEFILE_PATH, UEVENTD_PATH, VINTF_PATH};
 
-const TREE_FILES: [&str; 6] = [
+const FILE_CONTEXTS: &str = "sepolicy/vendor/file_contexts";
+const TREE_FILES: [&str; 9] = [
     REGISTRY_PATH,
     VINTF_PATH,
     MAKEFILE_PATH,
     FSTAB_PATH,
     INIT_PATH,
     UEVENTD_PATH,
+    BOARD_PATH,
+    FILE_CONTEXTS,
+    "sepolicy/vendor/genfs_contexts",
 ];
 
 fn repo() -> &'static Path {
@@ -309,5 +313,77 @@ fn probe_reports_nodes_from_a_sysfs_fixture() {
     assert!(
         !f.iter().any(|x| x.item.contains("herculese")),
         "d22 firmware probed on d221"
+    );
+}
+
+#[test]
+fn sepolicy_must_label_partitions_and_services() {
+    let t = tree_copy();
+    edit(
+        t.path(),
+        FILE_CONTEXTS,
+        "/dev/block/by-name/loi_vendor",
+        "/dev/block/by-name/other",
+    );
+    assert_problem(t.path(), "no label for /dev/block/by-name/loi_vendor");
+    edit(
+        t.path(),
+        FILE_CONTEXTS,
+        r"android\.hardware\.power-service\.example",
+        "something-else",
+    );
+    assert_problem(
+        t.path(),
+        "android.hardware.power-service.example has no exec label",
+    );
+}
+
+#[test]
+fn board_config_must_add_vendor_sepolicy() {
+    let t = tree_copy();
+    edit(
+        t.path(),
+        BOARD_PATH,
+        "BOARD_VENDOR_SEPOLICY_DIRS",
+        "# BOARD_VENDOR_SEPOLICY_DIRS",
+    );
+    assert_problem(t.path(), "BOARD_VENDOR_SEPOLICY_DIRS");
+}
+
+#[test]
+fn init_must_not_set_read_only_props_and_must_configure_usb() {
+    let t = tree_copy();
+    edit(
+        t.path(),
+        INIT_PATH,
+        "on init\n",
+        "on init\n    setprop ro.hardware.egl angle\n",
+    );
+    assert_problem(t.path(), "vendor_init cannot set ro.hardware.egl");
+    edit(
+        t.path(),
+        INIT_PATH,
+        "setprop sys.usb.controller",
+        "setprop sys.usb.other",
+    );
+    assert_problem(t.path(), "sys.usb.controller");
+}
+
+#[cfg(unix)]
+#[test]
+fn genfs_resolves_class_links_to_device_paths() {
+    let t = tempfile::tempdir().unwrap();
+    let dev = t
+        .path()
+        .join("sys/devices/platform/soc/236000100.smc/macsmc-power/power_supply/macsmc-battery");
+    fs::create_dir_all(&dev).unwrap();
+    fs::create_dir_all(t.path().join("sys/class/power_supply")).unwrap();
+    std::os::unix::fs::symlink(&dev, t.path().join("sys/class/power_supply/macsmc-battery"))
+        .unwrap();
+    assert_eq!(
+        Probe::new(t.path()).genfs(),
+        [
+            "genfscon sysfs /devices/platform/soc/236000100.smc/macsmc-power/power_supply/macsmc-battery  u:object_r:sysfs_batteryinfo:s0"
+        ]
     );
 }

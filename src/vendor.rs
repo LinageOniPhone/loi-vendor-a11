@@ -8,6 +8,8 @@ pub const MAKEFILE_PATH: &str = "apple-a11-vendor.mk";
 pub const FSTAB_PATH: &str = "etc/fstab.apple_a11";
 pub const INIT_PATH: &str = "etc/init/init.apple_a11.rc";
 pub const UEVENTD_PATH: &str = "etc/ueventd.apple_a11.rc";
+pub const BOARD_PATH: &str = "BoardConfigVendor.mk";
+pub const SEPOLICY_DIR: &str = "sepolicy/vendor";
 /// Where the device tree checks this repository out (`vendor/apple/a11`).
 pub const TREE_PATH: &str = "vendor/apple/a11";
 

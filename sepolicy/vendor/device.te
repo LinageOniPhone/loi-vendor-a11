@@ -1,0 +1,2 @@
+# GPT partition holding the vendor image (loi_vendor). AOSP has no vendor block type.
+type vendor_block_device, dev_type;

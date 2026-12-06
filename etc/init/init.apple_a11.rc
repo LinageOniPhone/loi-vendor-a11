@@ -7,30 +7,16 @@ on early-init
     write /sys/module/firmware_class/parameters/path /vendor/firmware
 
 on init
-    # display: drm_hwcomposer + minigbm over DRM/KMS
-    setprop ro.hardware.hwcomposer drm
-    setprop ro.hardware.gralloc minigbm
-    # gpu: drawing is not in the T8015 GPU driver yet (Orchard gpu_desktop = missing),
-    # so GLES is ANGLE over SwiftShader Vulkan (vulkan.pastel)
-    setprop ro.hardware.egl angle
-    setprop ro.hardware.vulkan pastel
-    setprop debug.hwui.renderer skiagl
+    # display/gpu: drm_hwcomposer + minigbm over DRM/KMS; GLES is ANGLE on SwiftShader
+    # (vulkan.pastel) because the T8015 GPU driver cannot draw yet (Orchard
+    # gpu_desktop = missing). The ro.hardware.* choices are vendor properties in
+    # apple-a11-vendor.mk.
 
     # power-suspend: T8015 has no firmware sleep state, so Android's "mem" maps to s2idle,
     # the path Orchard verified on d221 (untested on d22, and on Android on either board).
-    # AOSP system_suspend autosleeps through /sys/power/wakeup_count + /sys/power/state once
-    # no wakelock is held; the backoff keeps a failing resume from spinning.
+    # AOSP system_suspend autosleeps through /sys/power/wakeup_count + /sys/power/state;
+    # its backoff properties are in apple-a11-vendor.mk.
     write /sys/power/mem_sleep s2idle
-    setprop suspend.short_suspend_threshold_millis 2000
-    setprop suspend.max_sleep_time_millis 60000
-    setprop suspend.base_sleep_time_millis 100
-    setprop suspend.backoff_multiplier 2
-    setprop suspend.failed_suspend_backoff_enabled true
-    setprop suspend.short_suspend_backoff_enabled true
-
-    # Memory tuning for iPhone X (3 GiB RAM, 16 KiB pages)
-    setprop ro.lmk.use_psi true
-    setprop ro.config.low_ram false
 
 on fs
     # /system and /vendor are first_stage_mount entries; this mounts the rest
@@ -50,9 +36,26 @@ on post-fs-data
 on boot
     swapon_all /vendor/etc/fstab.apple_a11
 
-    # USB ADB + NCM over Lightning (Orchard usb_network)
+    # usb: configfs gadget on the T8015 dwc2 controller (usbdev@230100000). AOSP's
+    # init.usb.configfs.rc links functions and writes UDC=${sys.usb.controller};
+    # the vendor creates the gadget and mounts adbd's FunctionFS.
+    mkdir /config/usb_gadget/g1 0770 shell shell
+    write /config/usb_gadget/g1/idVendor 0x18d1
+    write /config/usb_gadget/g1/idProduct 0x4ee7
+    write /config/usb_gadget/g1/bcdUSB 0x0200
+    mkdir /config/usb_gadget/g1/strings/0x409 0770 shell shell
+    write /config/usb_gadget/g1/strings/0x409/serialnumber ${ro.serialno}
+    write /config/usb_gadget/g1/strings/0x409/manufacturer Apple
+    write /config/usb_gadget/g1/strings/0x409/product "iPhone X"
+    mkdir /config/usb_gadget/g1/functions/ffs.adb
+    mkdir /config/usb_gadget/g1/configs/b.1 0770 shell shell
+    mkdir /config/usb_gadget/g1/configs/b.1/strings/0x409 0770 shell shell
+    write /config/usb_gadget/g1/configs/b.1/MaxPower 500
+    mkdir /dev/usb-ffs 0775 shell shell
+    mkdir /dev/usb-ffs/adb 0770 shell shell
+    mount functionfs adb /dev/usb-ffs/adb uid=2000,gid=2000
+    setprop sys.usb.controller 230100000.usbdev
     setprop sys.usb.configfs 1
-    setprop persist.sys.usb.config adb
 
 # power-suspend kill switch for bring-up: `setprop persist.vendor.apple_a11.suspend 0` holds a
 # kernel wakelock (needs CONFIG_PM_WAKELOCKS) so the device never enters s2idle.

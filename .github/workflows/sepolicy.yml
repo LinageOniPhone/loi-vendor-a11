@@ -1,0 +1,34 @@
+name: SELinux policy
+
+on:
+  push:
+    branches: [main]
+    paths: [sepolicy/**, tools/check-sepolicy.sh, .github/workflows/sepolicy.yml]
+  pull_request:
+    paths: [sepolicy/**, tools/check-sepolicy.sh, .github/workflows/sepolicy.yml]
+  workflow_dispatch:
+
+env:
+  AOSP_TAG: android-17.0.0_r2
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends m4 flex bison
+      - name: Fetch AOSP system/sepolicy and external/selinux
+        run: |
+          git clone -q --depth 1 --branch "$AOSP_TAG" https://android.googlesource.com/platform/system/sepolicy "$RUNNER_TEMP/sepolicy"
+          git clone -q --depth 1 --branch "$AOSP_TAG" https://android.googlesource.com/platform/external/selinux "$RUNNER_TEMP/selinux"
+      # Android's checkpolicy knows policy capabilities upstream releases lack.
+      - name: Build AOSP checkpolicy
+        run: |
+          cd "$RUNNER_TEMP/selinux"
+          make -s -C libsepol DESTDIR="$RUNNER_TEMP/root" PREFIX=/usr CFLAGS="-O2 -Wno-error" install
+          make -s -C checkpolicy DESTDIR="$RUNNER_TEMP/root" PREFIX=/usr \
+            CFLAGS="-O2 -Wno-error -I$RUNNER_TEMP/root/usr/include" \
+            LIBSEPOLA="$RUNNER_TEMP/root/usr/lib/libsepol.a" install
+      - run: tools/check-sepolicy.sh "$RUNNER_TEMP/sepolicy" "$RUNNER_TEMP/root/usr/bin/checkpolicy"
+        env:
+          LD_LIBRARY_PATH: ${{ runner.temp }}/root/usr/lib

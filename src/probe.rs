@@ -22,6 +22,14 @@ impl fmt::Display for Finding {
     }
 }
 
+/// sysfs class -> SELinux type that the vendor policy should give its devices.
+const GENFS_CLASSES: [(&str, &str); 4] = [
+    ("power_supply", "sysfs_batteryinfo"),
+    ("udc", "sysfs_udc"),
+    ("backlight", "sysfs_leds"),
+    ("wakeup", "sysfs_wakeup"),
+];
+
 pub struct Probe {
     root: PathBuf,
 }
@@ -50,6 +58,32 @@ impl Probe {
             .collect();
         names.sort();
         Some(names)
+    }
+
+    /// `genfscon` lines for the sysfs classes the vendor policy labels, resolved
+    /// through the class symlinks to the real `/sys/devices/...` paths of this boot.
+    pub fn genfs(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        for (class, ty) in GENFS_CLASSES {
+            for name in self
+                .entries(&format!("sys/class/{class}"), "")
+                .unwrap_or_default()
+            {
+                let Ok(real) = fs::canonicalize(self.path(&format!("sys/class/{class}/{name}")))
+                else {
+                    continue;
+                };
+                let Ok(rel) = real.strip_prefix(self.path("sys")) else {
+                    continue;
+                };
+                let rel = format!("/{}", rel.display());
+                // Class devices under /devices/virtual already have AOSP labels.
+                if !rel.starts_with("/devices/virtual/") {
+                    lines.push(format!("genfscon sysfs {rel}  u:object_r:{ty}:s0"));
+                }
+            }
+        }
+        lines
     }
 
     /// Board from the devicetree `compatible` list ("apple,d221\0apple,t8015\0...").
