@@ -1,0 +1,43 @@
+# Android 17 / LineageOS 24 Treble init script for Apple A11 (iPhone X d22 / d221)
+
+on early-init
+    # Expose private IPSW firmware staged under /vendor/firmware to the Linux kernel
+    write /sys/module/firmware_class/parameters/path /vendor/firmware
+    mount debugfs debugfs /sys/kernel/debug mode=0755
+
+on init
+    # Graphics bridge defaults: switch to native hardware GLES/Vulkan once A11 G10 DRM driver binds
+    setprop ro.hardware.hwcomposer drm
+    setprop ro.hardware.gralloc minigbm
+    setprop ro.hardware.egl swiftshader
+    setprop ro.hardware.vulkan pastel
+    setprop ro.sf.lcd_density 458
+    setprop debug.hwui.renderer skiagl
+
+    # CPU / memory tuning for iPhone X (3 GiB RAM, 16 KiB pages)
+    setprop ro.lmk.use_psi true
+    setprop ro.config.low_ram false
+
+on fs
+    mount_all /vendor/etc/fstab.apple_a11 --early
+
+on late-fs
+    mount_all /vendor/etc/fstab.apple_a11 --late
+
+on post-fs-data
+    mkdir /data/vendor/wifi 0770 wifi wifi
+    mkdir /data/vendor/wifi/wpa 0770 wifi wifi
+    mkdir /data/vendor/bluetooth 0770 bluetooth bluetooth
+    mkdir /data/vendor/audio 0770 audio audio
+    mkdir /data/vendor/camera 0770 cameraserver audio
+    mkdir /data/vendor/gnss 0770 gps gps
+    setprop vold.post_fs_data_done 1
+
+on boot
+    # Enable USB ADB + NCM tethering over Lightning
+    setprop sys.usb.configfs 1
+    setprop persist.sys.usb.config adb
+
+    # Load Broadcom Wi-Fi/BT kernel modules once /vendor/firmware/brcm is mounted
+    insmod /vendor/lib/modules/brcmutil.ko
+    insmod /vendor/lib/modules/brcmfmac.ko

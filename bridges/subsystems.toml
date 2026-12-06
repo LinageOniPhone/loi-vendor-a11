@@ -1,0 +1,71 @@
+# Subsystem bridge registry: maps private IPSW firmware -> Linux kernel -> Android 17 AIDL HAL
+
+[[bridge]]
+name = "gpu-display"
+firmware_dir = "vendor/firmware/apple/agx-g10"
+kernel_interface = "drm/kms (simpledrm + future apple-g10)"
+android_hal = "android.hardware.graphics.composer3"
+fallback = "swiftshader-cpu"
+
+[[bridge]]
+name = "cpu-power"
+firmware_dir = "vendor/firmware/apple/aop-pmp"
+kernel_interface = "cpufreq/eas + apple-smc"
+android_hal = "android.hardware.power"
+fallback = "default-governor"
+
+[[bridge]]
+name = "wifi"
+firmware_dir = "vendor/firmware/brcm"
+kernel_interface = "brcmfmac"
+android_hal = "android.hardware.wifi"
+fallback = "usb-ncm"
+
+[[bridge]]
+name = "bluetooth"
+firmware_dir = "vendor/firmware/brcm"
+kernel_interface = "hci_bcm"
+android_hal = "android.hardware.bluetooth"
+fallback = "none"
+
+[[bridge]]
+name = "audio-mic"
+firmware_dir = "vendor/firmware/apple/audio"
+kernel_interface = "alsa-soc / pipewire"
+android_hal = "android.hardware.audio.core"
+fallback = "stub-audio"
+
+[[bridge]]
+name = "camera-isp"
+firmware_dir = "vendor/firmware/apple/isp"
+kernel_interface = "v4l2 / libcamera"
+android_hal = "android.hardware.camera.provider"
+fallback = "external-v4l2"
+
+[[bridge]]
+name = "haptics"
+firmware_dir = "vendor/firmware/apple/haptics"
+kernel_interface = "evdev-ff"
+android_hal = "android.hardware.vibrator"
+fallback = "noop-vibrator"
+
+[[bridge]]
+name = "gps-gnss"
+firmware_dir = "vendor/firmware/apple/baseband-gnss"
+kernel_interface = "qmi/mbim/nmea-serial"
+android_hal = "android.hardware.gnss"
+fallback = "network-location"
+
+[[bridge]]
+name = "sensors"
+firmware_dir = "vendor/firmware/apple/aop-pmp"
+kernel_interface = "iio"
+android_hal = "android.hardware.sensors"
+fallback = "iio-poll"
+
+[[bridge]]
+name = "video-codec"
+firmware_dir = "vendor/firmware/apple/ave"
+kernel_interface = "v4l2-stateless"
+android_hal = "android.hardware.media.c2"
+fallback = "sw-codec2"

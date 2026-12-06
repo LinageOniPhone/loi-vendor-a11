@@ -1,0 +1,8 @@
+/target
+/out
+/firmware-private
+*.img
+*.im4p
+*.trx
+*.hcd
+*.bbfw

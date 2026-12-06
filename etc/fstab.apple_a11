@@ -1,0 +1,6 @@
+# Apple A11 (iPhone X) Project Treble fstab — APFS is never listed or touched
+# <src>                       <mnt_point>   <type>  <mnt_flags>                                 <fs_mgr_flags>
+/dev/block/by-name/loi_vendor   /vendor       ext4    ro,barrier=1                                wait,first_stage_mount
+/dev/block/by-name/loi_boot     /boot_efi     vfat    ro,umask=0022                               wait
+/dev/block/by-name/loi_userdata /data         ext4    noatime,nosuid,nodev,barrier=1,errors=panic wait,check,formattable
+/dev/block/zram0                none          swap    defaults                                    zramsize=50%
