@@ -13,6 +13,7 @@ PRODUCT_PACKAGES += \
     android.hardware.composer.hwc3-service.drm \
     android.hardware.graphics.allocator-service.minigbm \
     android.hardware.health-service.example \
+    android.hardware.lights-service.apple \
     android.hardware.power-service.example \
     android.hardware.wifi-service \
     libEGL_angle \

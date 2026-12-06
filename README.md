@@ -17,7 +17,7 @@ Orchard states as of the catalog in this workspace (W = working, U = untested, M
 
 | Bridge | Orchard features (d22 / d221) | Kernel | Android | Status |
 | --- | --- | --- | --- | --- |
-| display | display, screen_off, backlight: U / W | simpledrm, apple_dsi_bl | composer3 (drm_hwcomposer) + allocator (minigbm) | **advertised** |
+| display | display, screen_off, backlight: U / W | simpledrm, apple_dsi_bl | composer3 (drm_hwcomposer) + allocator (minigbm) + lights (`hal/lights`, brightness) | **advertised** |
 | gpu | gpu_desktop: M / M | T8015 GPU driver, compute only (`apple/gfx-t8015.bin`) | ANGLE on SwiftShader (`vulkan.pastel`) | software |
 | power-suspend | suspend, resume: U / W | s2idle (`apple/pmp-t8015.bin`) | power (AOSP example) + system_suspend | **advertised** |
 | battery-health | battery U / W; charging, charging_control M | macsmc_power | health (AOSP example) | **advertised** |
@@ -39,7 +39,8 @@ of [`etc/vintf/manifest.xml`](etc/vintf/manifest.xml).
 | File | Installed as | Role |
 | --- | --- | --- |
 | `apple-a11-vendor.mk` | (inherited by the device tree) | `PRODUCT_PACKAGES` for every advertised/software bridge, `PRODUCT_COPY_FILES` for the files below, firmware |
-| `etc/vintf/manifest.xml` | via `DEVICE_MANIFEST_FILE` | Device manifest: the six advertised AIDL HALs |
+| `etc/vintf/manifest.xml` | via `DEVICE_MANIFEST_FILE` | Device manifest: the seven advertised AIDL HALs |
+| `hal/lights/` | `/vendor/bin/hw/android.hardware.lights-service.apple` | Rust lights HAL: one BACKLIGHT light that writes the panel's `apple-dsi-bl` brightness. Android falls back to it when the composer doesn't control brightness. `backlight.rs` is also built and tested by `cargo test` |
 | `etc/fstab.apple_a11` | ramdisk `/fstab.apple_a11` and `/vendor/etc/fstab.apple_a11` | `loi_system` → `/system` (erofs or ext4), `loi_vendor` → `/vendor`, `loi_userdata` → `/data`, zram swap. `loi_boot` and APFS are never mounted |
 | `etc/init/init.apple_a11.rc` | `/vendor/etc/init/` | firmware path, gralloc/hwc/EGL props, s2idle + system_suspend tuning, suspend kill switch |
 | `etc/ueventd.apple_a11.rc` | `/vendor/etc/ueventd.rc` | `firmware_directories /vendor/firmware/` and DRM/input/IIO node permissions |
@@ -108,9 +109,9 @@ CI runs `cargo fmt -- --check`, `cargo test --locked` and
 - **`file_contexts`:**
   - the three `loi_*` partitions (with a new `vendor_block_device` type, since AOSP has none);
   - `/dev/dri`, which AOSP leaves unlabelled;
-  - the composer, allocator, health and power services that AOSP's generic policy doesn't label;
+  - the composer, allocator, health, lights and power services that AOSP's generic policy doesn't label;
   - the same-process gralloc, ANGLE and SwiftShader libraries.
-- **`genfs_contexts`:** the battery and USB controller sysfs paths, derived from `t8015.dtsi`.
+- **`genfs_contexts`:** the battery, USB controller and backlight sysfs paths, derived from `t8015.dtsi`. The backlight is `sysfs_leds`, which AOSP's lights policy may already write.
 - **Allow rules:** the composer and allocator get DRM and dma-buf heap access; health gets the battery.
 
 `tools/check-sepolicy.sh <system/sepolicy> [checkpolicy]` compiles the policy the way the Android build does, against `android-17.0.0_r2`. It needs AOSP's `checkpolicy`, which knows Android-only policy capabilities. The script fails on any undefined type, syntax error or neverallow violation. `.github/workflows/sepolicy.yml` builds AOSP's `checkpolicy` and runs the script on every policy change.

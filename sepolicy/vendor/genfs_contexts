@@ -6,5 +6,10 @@
 # Battery and charger: smc@236000100 adds its MFD cells with PLATFORM_DEVID_NONE.
 genfscon sysfs /devices/platform/soc/236000100.smc/macsmc-power/power_supply  u:object_r:sysfs_batteryinfo:s0
 
+# Panel backlight (backlight@218400000, apple-dsi-bl), written by the lights HAL; the class
+# directory too, since the HAL finds the device by listing it.
+genfscon sysfs /devices/platform/soc/218400000.backlight                      u:object_r:sysfs_leds:s0
+genfscon sysfs /class/backlight                                               u:object_r:sysfs_leds:s0
+
 # USB device controller (usbdev@230100000 under bus@230000000), read by init for sys.usb.controller.
 genfscon sysfs /devices/platform/soc/230000000.bus/230100000.usbdev/udc        u:object_r:sysfs_udc:s0

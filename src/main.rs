@@ -9,6 +9,11 @@ mod stage;
 mod validate;
 mod vendor;
 
+/// The lights HAL's backlight logic (hal/lights), tested on the host; the
+/// binder side builds only inside the LineageOS tree.
+#[cfg(test)]
+#[path = "../hal/lights/backlight.rs"]
+mod backlight;
 #[cfg(test)]
 mod tests;
 

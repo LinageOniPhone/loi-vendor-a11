@@ -67,6 +67,7 @@ fn shipped_tree_is_consistent() {
             "android.hardware.graphics.allocator",
             "android.hardware.graphics.composer3",
             "android.hardware.health",
+            "android.hardware.light",
             "android.hardware.power",
             "android.hardware.wifi",
         ]
@@ -386,4 +387,31 @@ fn genfs_resolves_class_links_to_device_paths() {
             "genfscon sysfs /devices/platform/soc/236000100.smc/macsmc-power/power_supply/macsmc-battery  u:object_r:sysfs_batteryinfo:s0"
         ]
     );
+}
+
+#[test]
+fn backlight_levels_follow_luminance_and_reach_the_device() {
+    use crate::backlight::{Backlight, SYSFS_BACKLIGHT, level};
+    // The HAL reads the class directory the display bridge declares.
+    let reg = Registry::load(repo()).unwrap();
+    assert!(reg.bridge.iter().any(|b| {
+        b.sysfs
+            .iter()
+            .any(|s| format!("/sys/{s}") == SYSFS_BACKLIGHT)
+    }));
+    assert_eq!(level(0xff00_0000u32 as i32, 2047), 0); // black: off
+    assert_eq!(level(0xffff_ffffu32 as i32, 2047), 2047); // white: max
+    assert_eq!(level(0xff01_0101u32 as i32, 2047), 8); // dim, never off
+    assert_eq!(level(0xff02_0202u32 as i32, 2047), 16);
+    assert_eq!(level(0xff80_8080u32 as i32, 2047), 1028);
+
+    let tmp = TempDir::new().unwrap();
+    assert!(Backlight::find(tmp.path()).is_err());
+    let dev = tmp.path().join("218400000.backlight");
+    fs::create_dir(&dev).unwrap();
+    fs::write(dev.join("max_brightness"), "2047\n").unwrap();
+    let bl = Backlight::find(tmp.path()).unwrap();
+    assert_eq!(bl.name(), "218400000.backlight");
+    assert_eq!(bl.set_color(0xffff_ffffu32 as i32).unwrap(), 2047);
+    assert_eq!(fs::read_to_string(dev.join("brightness")).unwrap(), "2047");
 }

@@ -37,10 +37,16 @@ screen_off = "working"
 backlight = "working"
 [bridge.hal]
 status = "advertised"
-aidl = ["android.hardware.graphics.composer3", "android.hardware.graphics.allocator"]
+aidl = [
+    "android.hardware.graphics.composer3",
+    "android.hardware.graphics.allocator",
+    "android.hardware.light",
+]
+# lights-service.apple is this repo's hal/lights: brightness through apple-dsi-bl.
 packages = [
     "android.hardware.composer.hwc3-service.drm",
     "android.hardware.graphics.allocator-service.minigbm",
+    "android.hardware.lights-service.apple",
     "mapper.minigbm",
 ]
 

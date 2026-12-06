@@ -1,0 +1,22 @@
+// Lights HAL for Apple A11: the panel backlight (apple-dsi-bl) through
+// /sys/class/backlight. Android falls back to this when the composer reports
+// no display-brightness support. The backlight logic lives in backlight.rs,
+// which loi-vendor-pack's tests also compile and test on the host.
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+rust_binary {
+    name: "android.hardware.lights-service.apple",
+    relative_install_path: "hw",
+    init_rc: ["lights-apple.rc"],
+    vendor: true,
+    srcs: ["main.rs"],
+    rustlibs: [
+        "android.hardware.light-V2-rust",
+        "libbinder_rs",
+        "liblog_rust",
+        "liblogger",
+    ],
+}

@@ -14,6 +14,11 @@
         <fqname>IComposer/default</fqname>
     </hal>
     <hal format="aidl">
+        <name>android.hardware.light</name>
+        <version>2</version>
+        <fqname>ILights/default</fqname>
+    </hal>
+    <hal format="aidl">
         <name>android.hardware.power</name>
         <version>5</version>
         <fqname>IPower/default</fqname>

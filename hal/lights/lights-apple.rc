@@ -1,0 +1,5 @@
+service vendor.light-apple /vendor/bin/hw/android.hardware.lights-service.apple
+    class hal
+    user system
+    group system
+    shutdown critical
