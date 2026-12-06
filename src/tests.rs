@@ -330,12 +330,21 @@ fn sepolicy_must_label_partitions_and_services() {
     edit(
         t.path(),
         FILE_CONTEXTS,
-        r"android\.hardware\.power-service\.example",
+        r"android\.hardware\.lights-service\.apple",
         "something-else",
     );
     assert_problem(
         t.path(),
-        "android.hardware.power-service.example has no exec label",
+        "android.hardware.lights-service.apple has no exec label",
+    );
+    let mut fc = fs::read_to_string(t.path().join(FILE_CONTEXTS)).unwrap();
+    fc.push_str(
+        "\n/(vendor|system/vendor)/bin/hw/android\\.hardware\\.power-service\\.example u:object_r:hal_power_default_exec:s0\n",
+    );
+    fs::write(t.path().join(FILE_CONTEXTS), fc).unwrap();
+    assert_problem(
+        t.path(),
+        "android.hardware.power-service.example is already labelled by AOSP",
     );
 }
 

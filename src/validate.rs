@@ -23,8 +23,10 @@ pub const FSTAB_LABELS: [(&str, &str); 3] = [
 pub const BOOT_LABEL: &str = "loi_boot";
 pub const FIRMWARE_DIR: &str = "/vendor/firmware";
 /// HAL services that system/sepolicy/vendor/file_contexts already labels (android-17.0.0_r2).
-pub const AOSP_LABELLED_SERVICES: [&str; 2] = [
+pub const AOSP_LABELLED_SERVICES: [&str; 4] = [
     "android.hardware.bluetooth-service.default",
+    "android.hardware.health-service.example",
+    "android.hardware.power-service.example",
     "android.hardware.wifi-service",
 ];
 /// Files outside this tree that apple-a11-vendor.mk may copy: AOSP sources in
@@ -404,11 +406,18 @@ fn check_sepolicy(reg: &Registry, file_contexts: &str, genfs: &str, p: &mut Vec<
     }
     for pkg in reg.packages() {
         let service = pkg.starts_with("android.hardware.") && pkg.contains("-service");
+        if !service {
+            continue;
+        }
         let suffix = format!("/bin/hw/{pkg}");
-        if service
-            && !AOSP_LABELLED_SERVICES.contains(&pkg)
-            && !paths.iter().any(|path| path.ends_with(&suffix))
-        {
+        let labelled_here = paths.iter().any(|path| path.ends_with(&suffix));
+        if AOSP_LABELLED_SERVICES.contains(&pkg) {
+            if labelled_here {
+                p.push(format!(
+                    "{fc}: HAL service {pkg} is already labelled by AOSP system/sepolicy/vendor/file_contexts"
+                ));
+            }
+        } else if !labelled_here {
             p.push(format!("{fc}: HAL service {pkg} has no exec label"));
         }
     }
