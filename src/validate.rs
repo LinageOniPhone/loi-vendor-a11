@@ -27,6 +27,10 @@ pub const AOSP_LABELLED_SERVICES: [&str; 2] = [
     "android.hardware.bluetooth-service.default",
     "android.hardware.wifi-service",
 ];
+/// Files outside this tree that apple-a11-vendor.mk may copy: AOSP sources in
+/// every LineageOS 24 checkout, for config that Android 17 ships as a file, not a module.
+pub const AOSP_COPY_SOURCES: [&str; 1] =
+    ["external/wpa_supplicant_8/wpa_supplicant/wpa_supplicant_template.conf"];
 /// UDC of the T8015 dwc2 gadget controller (t8015.dtsi usbdev@230100000).
 pub const USB_CONTROLLER: &str = "230100000.usbdev";
 
@@ -241,6 +245,7 @@ fn check_makefile(root: &Path, reg: &Registry, mk: &Makefile, p: &mut Vec<String
         match src.strip_prefix(&format!("{TREE_PATH}/")) {
             Some(rel) if root.join(rel).is_file() => {}
             Some(rel) => p.push(format!("{MAKEFILE_PATH}: copies missing file {rel}")),
+            None if AOSP_COPY_SOURCES.contains(&src.as_str()) => {}
             None => p.push(format!(
                 "{MAKEFILE_PATH}: copy source {src} is outside {TREE_PATH}"
             )),

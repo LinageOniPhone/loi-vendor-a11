@@ -21,8 +21,7 @@ PRODUCT_PACKAGES += \
     libGLESv2_angle \
     mapper.minigbm \
     vulkan.pastel \
-    wpa_supplicant \
-    wpa_supplicant.conf
+    wpa_supplicant
 
 # First-stage init reads the ramdisk fstab before /vendor is mounted; second-stage init and
 # ueventd read the vendor copies.
@@ -30,7 +29,8 @@ PRODUCT_COPY_FILES += \
     $(LOI_A11_VENDOR_PATH)/etc/fstab.apple_a11:$(TARGET_COPY_OUT_RAMDISK)/fstab.apple_a11 \
     $(LOI_A11_VENDOR_PATH)/etc/fstab.apple_a11:$(TARGET_COPY_OUT_VENDOR)/etc/fstab.apple_a11 \
     $(LOI_A11_VENDOR_PATH)/etc/init/init.apple_a11.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.apple_a11.rc \
-    $(LOI_A11_VENDOR_PATH)/etc/ueventd.apple_a11.rc:$(TARGET_COPY_OUT_VENDOR)/etc/ueventd.rc
+    $(LOI_A11_VENDOR_PATH)/etc/ueventd.apple_a11.rc:$(TARGET_COPY_OUT_VENDOR)/etc/ueventd.rc \
+    external/wpa_supplicant_8/wpa_supplicant/wpa_supplicant_template.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/wpa_supplicant.conf
 
 # Private firmware is never committed. Stage the verified Orchard bundle from loi-cli
 # (`loi ipsw prepare`, which writes <bundle>/vendor/firmware/{brcm,apple}/...) into

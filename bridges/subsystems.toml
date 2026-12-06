@@ -142,7 +142,9 @@ wifi = "working"
 [bridge.hal]
 status = "advertised"
 aidl = ["android.hardware.wifi"]
-packages = ["android.hardware.wifi-service", "wpa_supplicant", "wpa_supplicant.conf"]
+# wpa_supplicant's config template is a file in Android 17, not a module: apple-a11-vendor.mk
+# copies it to /vendor/etc/wifi/wpa_supplicant.conf, which the supplicant copies to /data on start.
+packages = ["android.hardware.wifi-service", "wpa_supplicant"]
 
 [[bridge]]
 name = "bluetooth"

@@ -10,6 +10,7 @@ use serde::Deserialize;
 use walkdir::WalkDir;
 
 use crate::registry::{BOARDS, Registry};
+use crate::validate::AOSP_COPY_SOURCES;
 use crate::vendor::{self, MAKEFILE_PATH, Makefile, Partition, TREE_PATH, VINTF_PATH};
 
 pub const BUNDLE_MANIFEST: &str = "firmware-manifest.toml";
@@ -60,6 +61,10 @@ pub fn stage(root: &Path, output: &Path, bundle: Option<&Path>) -> Result<StageR
         .collect();
     installs.push((format!("{TREE_PATH}/{VINTF_PATH}"), VINTF_PATH.to_owned()));
     for (src, dst) in installs {
+        // AOSP files only exist inside a LineageOS tree; its build installs them.
+        if AOSP_COPY_SOURCES.contains(&src.as_str()) {
+            continue;
+        }
         let rel = src
             .strip_prefix(&format!("{TREE_PATH}/"))
             .with_context(|| format!("copy source {src} is outside {TREE_PATH}"))?;
