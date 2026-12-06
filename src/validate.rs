@@ -29,6 +29,16 @@ pub const AOSP_LABELLED_SERVICES: [&str; 4] = [
     "android.hardware.power-service.example",
     "android.hardware.wifi-service",
 ];
+/// Advertised AIDL HALs whose AOSP packages already install VINTF fragments under
+/// /vendor/etc/vintf/manifest/ (duplicating them in etc/vintf/manifest.xml fails checkvintf).
+pub const AOSP_VINTF_FRAGMENT_HALS: [&str; 6] = [
+    "android.hardware.bluetooth",
+    "android.hardware.graphics.allocator",
+    "android.hardware.graphics.composer3",
+    "android.hardware.health",
+    "android.hardware.power",
+    "android.hardware.wifi",
+];
 /// Files outside this tree that apple-a11-vendor.mk may copy: AOSP sources in
 /// every LineageOS 24 checkout, for config that Android 17 ships as a file, not a module.
 pub const AOSP_COPY_SOURCES: [&str; 1] =
@@ -215,16 +225,24 @@ fn check_vintf(reg: &Registry, xml: &str, p: &mut Vec<String>) {
         }
     }
     let advertised = reg.advertised_hals();
-    for name in declared.difference(&advertised) {
-        let why = if reg.withheld_hals().contains(name) {
-            "withheld in the registry (no implementation)"
-        } else {
-            "not advertised by any bridge"
-        };
-        p.push(format!("VINTF declares {name}, which is {why}"));
+    for name in &declared {
+        if AOSP_VINTF_FRAGMENT_HALS.contains(name) {
+            p.push(format!(
+                "VINTF declares {name}, which is already provided by its AOSP package's vintf_fragment"
+            ));
+        } else if !advertised.contains(name) {
+            let why = if reg.withheld_hals().contains(name) {
+                "withheld in the registry (no implementation)"
+            } else {
+                "not advertised by any bridge"
+            };
+            p.push(format!("VINTF declares {name}, which is {why}"));
+        }
     }
-    for name in advertised.difference(&declared) {
-        p.push(format!("VINTF is missing advertised HAL {name}"));
+    for name in &advertised {
+        if !AOSP_VINTF_FRAGMENT_HALS.contains(name) && !declared.contains(name) {
+            p.push(format!("VINTF is missing advertised HAL {name}"));
+        }
     }
 }
 

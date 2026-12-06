@@ -106,6 +106,16 @@ fn withheld_hal_in_vintf_is_rejected() {
         "<hal format=\"aidl\"><name>android.hardware.audio.core</name></hal></manifest>",
     );
     assert_problem(t.path(), "audio.core, which is withheld");
+    edit(
+        t.path(),
+        VINTF_PATH,
+        "</manifest>",
+        "<hal format=\"aidl\"><name>android.hardware.bluetooth</name></hal></manifest>",
+    );
+    assert_problem(
+        t.path(),
+        "android.hardware.bluetooth, which is already provided by its AOSP package's vintf_fragment",
+    );
 }
 
 #[test]

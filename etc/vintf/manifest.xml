@@ -1,41 +1,15 @@
 <!-- Apple A11 (iPhone X d22/d221) device manifest.
-     Generated from bridges/subsystems.toml: only bridges with hal.status = "advertised".
-     Withheld (no implementation yet): audio.core, camera.provider, vibrator, gnss,
-     radio, sensors, media.c2. `loi-vendor-pack validate` keeps the two in sync. -->
+     Only HALs that do not install their own VINTF fragment under
+     /vendor/etc/vintf/manifest/ belong here (currently our Rust lights service).
+     AOSP's allocator, composer3, power, health, wifi and bluetooth packages ship
+     their own fragments; duplicating them here fails checkvintf.
+     Withheld (no implementation yet): audio.core, camera.provider, vibrator,
+     gnss, radio, sensors, media.c2. `loi-vendor-pack validate` keeps this in sync
+     with bridges/subsystems.toml. -->
 <manifest version="7.0" type="device" target-level="202604">
-    <hal format="aidl">
-        <name>android.hardware.graphics.allocator</name>
-        <version>2</version>
-        <fqname>IAllocator/default</fqname>
-    </hal>
-    <hal format="aidl">
-        <name>android.hardware.graphics.composer3</name>
-        <version>3</version>
-        <fqname>IComposer/default</fqname>
-    </hal>
     <hal format="aidl">
         <name>android.hardware.light</name>
         <version>2</version>
         <fqname>ILights/default</fqname>
-    </hal>
-    <hal format="aidl">
-        <name>android.hardware.power</name>
-        <version>5</version>
-        <fqname>IPower/default</fqname>
-    </hal>
-    <hal format="aidl">
-        <name>android.hardware.health</name>
-        <version>3</version>
-        <fqname>IHealth/default</fqname>
-    </hal>
-    <hal format="aidl">
-        <name>android.hardware.wifi</name>
-        <version>2</version>
-        <fqname>IWifi/default</fqname>
-    </hal>
-    <hal format="aidl">
-        <name>android.hardware.bluetooth</name>
-        <version>1</version>
-        <fqname>IBluetoothHci/default</fqname>
     </hal>
 </manifest>
