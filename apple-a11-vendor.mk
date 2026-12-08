@@ -23,6 +23,7 @@ PRODUCT_PACKAGES += \
     libGLESv1_CM_angle \
     libGLESv2_angle \
     mapper.minigbm \
+    mesa3d \
     vulkan.pastel \
     wpa_supplicant
 
@@ -62,10 +63,10 @@ PRODUCT_VENDOR_PROPERTIES += \
     ro.vendor.hwc.drm.present_fence_not_reliable=true \
     vendor.hwc.drm.device=/dev/dri/card0 \
     ro.hardware.gralloc=minigbm \
-    ro.hardware.egl=angle \
+    ro.hardware.egl=mesa \
     ro.hardware.vulkan=pastel \
     ro.cpuvulkan.version=4206592 \
-    ro.opengles.version=196609 \
+    ro.opengles.version=196610 \
     debug.hwui.renderer=skiagl \
     debug.renderengine.backend=skiaglthreaded \
     service.sf.prime_shader_cache=0 \
