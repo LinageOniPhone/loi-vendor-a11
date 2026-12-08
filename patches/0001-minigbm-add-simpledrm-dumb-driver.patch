@@ -1,0 +1,35 @@
+diff --git a/drv.c b/drv.c
+index b74ed99..b12dd56 100644
+--- a/drv.c
++++ b/drv.c
+@@ -53,6 +53,7 @@ extern const struct backend backend_nouveau;
+ extern const struct backend backend_komeda;
+ extern const struct backend backend_radeon;
+ extern const struct backend backend_rockchip;
++extern const struct backend backend_simpledrm;
+ extern const struct backend backend_sun4i_drm;
+ extern const struct backend backend_synaptics;
+ extern const struct backend backend_virtgpu;
+@@ -79,8 +80,8 @@ static const struct backend *drv_backend_list[] = {
+ #endif
+ 	&backend_evdi,	    &backend_komeda,	&backend_marvell, &backend_mediatek,
+ 	&backend_meson,	    &backend_nouveau,	&backend_radeon,  &backend_rockchip,
+-	&backend_sun4i_drm, &backend_synaptics, &backend_udl,	  &backend_virtgpu,
+-	&backend_vkms,	    &backend_mock
++	&backend_simpledrm, &backend_sun4i_drm, &backend_synaptics, &backend_udl,
++	&backend_virtgpu,   &backend_vkms,	&backend_mock
+ };
+ 
+ void drv_preload(bool load)
+diff --git a/dumb_driver.c b/dumb_driver.c
+index 98c9ba7..4055781 100644
+--- a/dumb_driver.c
++++ b/dumb_driver.c
+@@ -71,6 +71,7 @@ INIT_DUMB_DRIVER(marvell)
+ INIT_DUMB_DRIVER(meson)
+ INIT_DUMB_DRIVER(nouveau)
+ INIT_DUMB_DRIVER(radeon)
++INIT_DUMB_DRIVER(simpledrm)
+ INIT_DUMB_DRIVER_WITH_NAME(sun4i_drm, "sun4i-drm")
+ INIT_DUMB_DRIVER(synaptics)
+ INIT_DUMB_DRIVER(udl)

@@ -3,10 +3,12 @@
 # in-kernel hci_uart (serdev), so no tty node is exposed.
 firmware_directories /vendor/firmware/
 
-# display + gpu (DRM/KMS, software GLES/Vulkan render nodes)
+# display + gpu (DRM/KMS, software GLES/Vulkan render nodes, apple_dsi_bl)
 /dev/dri/card*            0660   system     graphics
 /dev/dri/renderD*         0666   system     graphics
 /dev/dma_heap/system      0444   system     system
+/sys/devices/platform/soc/218400000.backlight/backlight/*   brightness   0664   system   system
+/sys/devices/platform/soc/218400000.backlight/backlight/*   bl_power     0664   system   system
 
 # touch-buttons (apple_hidspi_ts, macsmc-input)
 /dev/input/event*         0660   root       input

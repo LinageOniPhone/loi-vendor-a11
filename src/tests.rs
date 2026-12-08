@@ -73,7 +73,6 @@ fn shipped_tree_is_consistent() {
         ]
     );
     for planned in [
-        "android.hardware.audio.core",
         "android.hardware.camera.provider",
         "android.hardware.vibrator",
         "android.hardware.gnss",
@@ -103,9 +102,9 @@ fn withheld_hal_in_vintf_is_rejected() {
         t.path(),
         VINTF_PATH,
         "</manifest>",
-        "<hal format=\"aidl\"><name>android.hardware.audio.core</name></hal></manifest>",
+        "<hal format=\"aidl\"><name>android.hardware.vibrator</name></hal></manifest>",
     );
-    assert_problem(t.path(), "audio.core, which is withheld");
+    assert_problem(t.path(), "vibrator, which is withheld");
     edit(
         t.path(),
         VINTF_PATH,

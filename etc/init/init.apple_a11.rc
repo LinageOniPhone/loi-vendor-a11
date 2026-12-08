@@ -21,6 +21,10 @@ on init
 on fs
     # /system and /vendor are first_stage_mount entries; this mounts the rest
     mount_all /vendor/etc/fstab.apple_a11 --early
+    # No dedicated metadata GPT partition on A11: bind-mount a persistent
+    # directory on /data onto /metadata before post-fs runs aconfigd/apexd/vold.
+    mkdir /data/metadata 0755 root system
+    mount none /data/metadata /metadata bind rec
 
 on late-fs
     mount_all /vendor/etc/fstab.apple_a11 --late
@@ -35,6 +39,12 @@ on post-fs-data
 
 on boot
     swapon_all /vendor/etc/fstab.apple_a11
+
+    # display backlight (apple_dsi_bl): android.hardware.lights-service.apple runs as system
+    chown system system /sys/class/backlight/218400000.backlight/brightness
+    chmod 0664 /sys/class/backlight/218400000.backlight/brightness
+    chown system system /sys/class/backlight/218400000.backlight/bl_power
+    chmod 0664 /sys/class/backlight/218400000.backlight/bl_power
 
     # usb: configfs gadget on the T8015 dwc2 controller (usbdev@230100000). AOSP's
     # init.usb.configfs.rc links functions and writes UDC=${sys.usb.controller};

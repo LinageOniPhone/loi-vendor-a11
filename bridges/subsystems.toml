@@ -225,10 +225,10 @@ audio_input = "missing"
 audio_output = "missing"
 audio_input = "missing"
 [bridge.hal]
-status = "withheld"
-aidl = ["android.hardware.audio.core"]
-packages = []
-reason = "no MCA/codec (snd_soc_apple_mca, cs42l*) driver bound on T8015 for speakers or microphones"
+status = "software"
+aidl = []
+packages = ["com.android.hardware.audio"]
+reason = "no MCA/codec (snd_soc_apple_mca, cs42l*) driver bound on T8015 yet; AOSP example AIDL audio APEX unblocks Android 17 audioserver/AudioService during boot"
 
 [[bridge]]
 name = "camera-isp"
@@ -293,3 +293,19 @@ status = "withheld"
 aidl = ["android.hardware.media.c2"]
 packages = []
 reason = "no apple_vxd/AVE driver bound on T8015"
+
+[[bridge]]
+name = "keystore-security"
+orchard_features = []
+kernel_drivers = []
+firmware = []
+sysfs = []
+fallback = "AOSP software KeyMint + Gatekeeper AIDL HALs (no Linux SEP driver)"
+[bridge.hal]
+status = "software"
+aidl = []
+packages = [
+    "android.hardware.security.keymint-service",
+    "com.android.hardware.gatekeeper.nonsecure",
+]
+reason = "Apple SEP has no Linux driver; Android 17 keystore2 requires a KeyMint TEE service to boot"
