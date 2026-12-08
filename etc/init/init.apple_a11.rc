@@ -18,6 +18,11 @@ on init
     # its backoff properties are in apple-a11-vendor.mk.
     write /sys/power/mem_sleep s2idle
 
+    # Boost both A11 clusters (4x Mistral 1.57 GHz + 2x Monsoon 2.30 GHz) during boot
+    # so BootAnimation, zygote, and SwiftShader JIT run at full speed without a PowerHAL.
+    write /sys/devices/system/cpu/cpufreq/policy0/scaling_governor performance
+    write /sys/devices/system/cpu/cpufreq/policy4/scaling_governor performance
+
 on fs
     # /system and /vendor are first_stage_mount entries; this mounts the rest
     mount_all /vendor/etc/fstab.apple_a11 --early
@@ -39,6 +44,14 @@ on post-fs-data
 
 on boot
     swapon_all /vendor/etc/fstab.apple_a11
+
+    # Pin background work to the 4x Mistral efficiency cores (0-3) so the 2x Monsoon
+    # 2.30 GHz big cores (4-5) stay dedicated to SurfaceFlinger, SwiftShader, and top-app.
+    write /dev/cpuset/top-app/cpus 0-5
+    write /dev/cpuset/foreground/cpus 0-5
+    write /dev/cpuset/background/cpus 0-3
+    write /dev/cpuset/system-background/cpus 0-3
+    write /dev/cpuset/restricted/cpus 0-3
 
     # display backlight (apple_dsi_bl): android.hardware.lights-service.apple runs as system
     chown system system /sys/class/backlight/218400000.backlight/brightness
@@ -74,3 +87,13 @@ on property:persist.vendor.apple_a11.suspend=0
 
 on property:persist.vendor.apple_a11.suspend=1
     write /sys/power/wake_unlock apple_a11_nosuspend
+
+# Once boot finishes, switch to fast-ramping schedutil with an elevated floor so
+# SwiftShader frames never start cold at 300 MHz while idle cores still sleep in WFI/s2idle.
+on property:sys.boot_completed=1
+    write /sys/devices/system/cpu/cpufreq/policy0/scaling_governor schedutil
+    write /sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq 972000
+    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/rate_limit_us 500
+    write /sys/devices/system/cpu/cpufreq/policy4/scaling_governor schedutil
+    write /sys/devices/system/cpu/cpufreq/policy4/scaling_min_freq 1332000
+    write /sys/devices/system/cpu/cpufreq/policy4/schedutil/rate_limit_us 500

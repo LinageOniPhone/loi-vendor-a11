@@ -1,0 +1,541 @@
+diff --git a/hwc/HwcDisplay.cpp b/hwc/HwcDisplay.cpp
+index 7f3b7ee..5dc08fd 100644
+--- a/hwc/HwcDisplay.cpp
++++ b/hwc/HwcDisplay.cpp
+@@ -18,8 +18,18 @@
+ 
+ #include "HwcDisplay.h"
+ 
++#include <drm/drm_fourcc.h>
++#include <linux/dma-buf.h>
++#include <sync/sync.h>
++#include <sys/ioctl.h>
++#include <sys/mman.h>
++#include <xf86drm.h>
++#include <xf86drmMode.h>
++
++#include <algorithm>
+ #include <cinttypes>
+ #include <cstdint>
++#include <cstring>
+ #include <sstream>
+ 
+ #include <ui/ColorSpace.h>
+@@ -61,6 +71,83 @@ namespace {
+ constexpr auto kFlatteningTimeout = 1s;
+ constexpr auto kHdcpRetryTimeout = 1s;
+ 
++class Sw2DFbIdHandle : public IDrmFbIdHandle {
++ public:
++  explicit Sw2DFbIdHandle(uint32_t fb_id) : fb_id_(fb_id) {
++  }
++  auto GetFbId() const -> uint32_t override {
++    return fb_id_;
++  }
++
++ private:
++  uint32_t fb_id_;
++};
++
++static inline uint32_t Sw2DMulDiv255(uint32_t a, uint32_t b) {
++  uint32_t t = a * b + 128U;
++  return (t + (t >> 8)) >> 8;
++}
++
++static inline uint32_t Sw2DBlendPreMult(uint32_t dst, uint32_t src,
++                                        uint32_t plane_a) {
++  uint32_t sr = src & 0xffU;
++  uint32_t sg = (src >> 8) & 0xffU;
++  uint32_t sb = (src >> 16) & 0xffU;
++  uint32_t sa = src >> 24;
++  if (plane_a < 255U) {
++    sr = Sw2DMulDiv255(sr, plane_a);
++    sg = Sw2DMulDiv255(sg, plane_a);
++    sb = Sw2DMulDiv255(sb, plane_a);
++    sa = Sw2DMulDiv255(sa, plane_a);
++  }
++  if (sa == 0U) {
++    return dst;
++  }
++  if (sa == 255U) {
++    return sr | (sg << 8) | (sb << 16) | 0xff000000U;
++  }
++  uint32_t inv_a = 255U - sa;
++  uint32_t dr = dst & 0xffU;
++  uint32_t dg = (dst >> 8) & 0xffU;
++  uint32_t db = (dst >> 16) & 0xffU;
++  uint32_t da = dst >> 24;
++  uint32_t or_c = std::min(255U, sr + Sw2DMulDiv255(dr, inv_a));
++  uint32_t og_c = std::min(255U, sg + Sw2DMulDiv255(dg, inv_a));
++  uint32_t ob_c = std::min(255U, sb + Sw2DMulDiv255(db, inv_a));
++  uint32_t oa_c = std::min(255U, sa + Sw2DMulDiv255(da, inv_a));
++  return or_c | (og_c << 8) | (ob_c << 16) | (oa_c << 24);
++}
++
++static inline uint32_t Sw2DBlendCoverage(uint32_t dst, uint32_t src,
++                                         uint32_t plane_a) {
++  uint32_t sa = src >> 24;
++  if (plane_a < 255U) {
++    sa = Sw2DMulDiv255(sa, plane_a);
++  }
++  if (sa == 0U) {
++    return dst;
++  }
++  uint32_t sr = src & 0xffU;
++  uint32_t sg = (src >> 8) & 0xffU;
++  uint32_t sb = (src >> 16) & 0xffU;
++  if (sa == 255U) {
++    return sr | (sg << 8) | (sb << 16) | 0xff000000U;
++  }
++  uint32_t inv_a = 255U - sa;
++  uint32_t dr = dst & 0xffU;
++  uint32_t dg = (dst >> 8) & 0xffU;
++  uint32_t db = (dst >> 16) & 0xffU;
++  uint32_t da = dst >> 24;
++  uint32_t or_c = std::min(255U,
++                           Sw2DMulDiv255(sr, sa) + Sw2DMulDiv255(dr, inv_a));
++  uint32_t og_c = std::min(255U,
++                           Sw2DMulDiv255(sg, sa) + Sw2DMulDiv255(dg, inv_a));
++  uint32_t ob_c = std::min(255U,
++                           Sw2DMulDiv255(sb, sa) + Sw2DMulDiv255(db, inv_a));
++  uint32_t oa_c = std::min(255U, sa + Sw2DMulDiv255(da, inv_a));
++  return or_c | (og_c << 8) | (ob_c << 16) | (oa_c << 24);
++}
++
+ bool float_equals(float a, float b) {
+   const float epsilon = 0.001F;
+   return std::abs(a - b) < epsilon;
+@@ -314,7 +401,24 @@ auto HwcDisplay::ValidateStagedComposition() -> std::vector<ChangedLayer> {
+     flatcon_->NewFrame();
+   }
+ 
+-  validated_composition_.emplace(pipeline_->planner->ValidateDisplay(this));
++  const auto ordered_layers = GetOrderLayersByZPos();
++  const auto [disp_w, disp_h] = GetSize();
++  if (CanUseSw2D(ordered_layers) && EnsureSw2DBuffers(disp_w, disp_h)) {
++    if (!sw2d_active_) {
++      ALOGI("Sw2D: active (%zu layers, %ux%u)", ordered_layers.size(), disp_w,
++            disp_h);
++    }
++    sw2d_active_ = true;
++    flatcon_->DisableFlattening();
++    CompositionPlanner::ValidatedComposition sw2d_comp{};
++    for (const auto *layer : ordered_layers) {
++      sw2d_comp.composition_types.emplace(layer, CompositionType::kDevice);
++    }
++    validated_composition_.emplace(std::move(sw2d_comp));
++  } else {
++    sw2d_active_ = false;
++    validated_composition_.emplace(pipeline_->planner->ValidateDisplay(this));
++  }
+ 
+   // Iterate through the layers to find which layers actually changed.
+   std::vector<ChangedLayer> changed_layers;
+@@ -682,6 +786,10 @@ void HwcDisplay::Deinit() {
+     backlight_controller_.reset();
+   }
+ 
++  sw2d_active_ = false;
++  sw2d_bufs_[0].Reset();
++  sw2d_bufs_[1].Reset();
++
+   if (vsync_worker_) {
+     vsync_worker_->StopThread();
+     vsync_worker_ = {};
+@@ -1069,7 +1177,9 @@ std::optional<AtomicCommitArgs> HwcDisplay::CreateFrameUpdateCommit(
+   }
+ 
+   // Use the cached plan, and update the client target buffer if needed.
+-  if (composition.composition_plan != nullptr) {
++  if (sw2d_active_) {
++    a_args.composition = CompositeSw2D();
++  } else if (composition.composition_plan != nullptr) {
+     const auto &client_z_order = composition.composition_plan->client_z_order;
+     // Client target buffer may be updated since the composition was validated,
+     // so get the latest LayerData.
+@@ -1259,6 +1369,350 @@ size_t HwcDisplay::GetNumAvailablePlanes() const {
+   return pipeline_->GetUsablePlanes().first.size();
+ }
+ 
++void HwcDisplay::Sw2DBuffer::Reset() {
++  fb_handle.reset();
++  if (mapped != nullptr && mapped != MAP_FAILED) {
++    munmap(mapped, size);
++  }
++  mapped = nullptr;
++  if (drm_fd && *drm_fd >= 0) {
++    if (fb_id != 0) {
++      drmModeRmFB(*drm_fd, fb_id);
++    }
++    if (handle != 0) {
++      struct drm_mode_destroy_dumb destroy = {.handle = handle};
++      drmIoctl(*drm_fd, DRM_IOCTL_MODE_DESTROY_DUMB, &destroy);
++    }
++  }
++  drm_fd.reset();
++  fb_id = 0;
++  handle = 0;
++  width = 0;
++  height = 0;
++  pitch = 0;
++  size = 0;
++}
++
++bool HwcDisplay::CanUseSw2D(
++    const std::vector<const HwcLayer *> &layers) const {
++  if (!pipeline_ || pipeline_->writeback_connector || CtmByGpu() ||
++      GetNumAvailablePlanes() != 1 || layers.size() < 2) {
++    return false;
++  }
++
++  const auto [disp_w, disp_h] = GetSize();
++  if (disp_w == 0 || disp_h == 0) {
++    return false;
++  }
++
++  for (const auto *layer : layers) {
++    if (layer->GetSfType() != CompositionType::kDevice) {
++      return false;
++    }
++    const auto &ld = layer->GetLayerData();
++    if (!ld.bi.has_value()) {
++      return false;
++    }
++    const auto &bi = *ld.bi;
++    if (bi.prime_fds[0] < 0 || bi.width == 0 || bi.height == 0 ||
++        bi.pitches[0] < bi.width * 4U) {
++      return false;
++    }
++    if (bi.format != DRM_FORMAT_ABGR8888 && bi.format != DRM_FORMAT_XBGR8888) {
++      return false;
++    }
++    if (bi.modifiers[0] != DRM_FORMAT_MOD_LINEAR &&
++        bi.modifiers[0] != DRM_FORMAT_MOD_INVALID) {
++      return false;
++    }
++    if (ld.pi.transform.hflip || ld.pi.transform.vflip ||
++        ld.pi.transform.rotate90 || ld.pi.RequireScalingOrPhasing()) {
++      return false;
++    }
++    if (bi.blend_mode != BufferBlendMode::kNone &&
++        bi.blend_mode != BufferBlendMode::kPreMult &&
++        bi.blend_mode != BufferBlendMode::kCoverage &&
++        bi.blend_mode != BufferBlendMode::kUndefined) {
++      return false;
++    }
++  }
++  return true;
++}
++
++bool HwcDisplay::EnsureSw2DBuffers(uint32_t width, uint32_t height) const {
++  if (!pipeline_ || width == 0 || height == 0) {
++    return false;
++  }
++  const auto &drm_fd = pipeline_->device->GetFd();
++  if (!drm_fd || *drm_fd < 0) {
++    return false;
++  }
++
++  for (auto &buf : sw2d_bufs_) {
++    if (buf.mapped != nullptr && buf.fb_handle != nullptr &&
++        buf.width == width && buf.height == height) {
++      continue;
++    }
++    buf.Reset();
++
++    struct drm_mode_create_dumb create = {
++        .height = height,
++        .width = width,
++        .bpp = 32,
++        .flags = 0,
++    };
++    if (drmIoctl(*drm_fd, DRM_IOCTL_MODE_CREATE_DUMB, &create) != 0) {
++      ALOGE("Sw2D: DRM_IOCTL_MODE_CREATE_DUMB failed: %d", errno);
++      return false;
++    }
++
++    buf.drm_fd = drm_fd;
++    buf.handle = create.handle;
++    buf.width = width;
++    buf.height = height;
++    buf.pitch = create.pitch;
++    buf.size = create.size;
++
++    struct drm_mode_map_dumb map = {.handle = create.handle};
++    if (drmIoctl(*drm_fd, DRM_IOCTL_MODE_MAP_DUMB, &map) != 0) {
++      ALOGE("Sw2D: DRM_IOCTL_MODE_MAP_DUMB failed: %d", errno);
++      buf.Reset();
++      return false;
++    }
++
++    void *ptr = mmap(nullptr, create.size, PROT_READ | PROT_WRITE, MAP_SHARED,
++                     *drm_fd, static_cast<off_t>(map.offset));
++    if (ptr == MAP_FAILED) {
++      ALOGE("Sw2D: mmap dumb buffer failed: %d", errno);
++      buf.Reset();
++      return false;
++    }
++    buf.mapped = static_cast<uint8_t *>(ptr);
++
++    uint32_t handles[4] = {create.handle, 0, 0, 0};
++    uint32_t pitches[4] = {create.pitch, 0, 0, 0};
++    uint32_t offsets[4] = {0, 0, 0, 0};
++    if (drmModeAddFB2(*drm_fd, width, height, DRM_FORMAT_ABGR8888, handles,
++                      pitches, offsets, &buf.fb_id, 0) != 0) {
++      ALOGE("Sw2D: drmModeAddFB2 failed: %d", errno);
++      buf.Reset();
++      return false;
++    }
++
++    buf.bi = BufferInfo{
++        .width = width,
++        .height = height,
++        .format = DRM_FORMAT_ABGR8888,
++        .pitches = {create.pitch, 0, 0, 0},
++        .offsets = {0, 0, 0, 0},
++        .prime_fds = {-1, -1, -1, -1},
++        .modifiers = {DRM_FORMAT_MOD_NONE, 0, 0, 0},
++        .color_encoding = BufferColorEncoding::kUndefined,
++        .sample_range = BufferSampleRange::kUndefined,
++        .blend_mode = BufferBlendMode::kNone,
++    };
++    buf.fb_handle = std::make_shared<Sw2DFbIdHandle>(buf.fb_id);
++  }
++  return true;
++}
++
++std::unique_ptr<LayerToPlaneJoiningPlan> HwcDisplay::CompositeSw2D() const {
++  ATRACE_CALL();
++  const auto [disp_w_u, disp_h_u] = GetSize();
++  if (!EnsureSw2DBuffers(disp_w_u, disp_h_u)) {
++    return nullptr;
++  }
++
++  const int32_t disp_w = static_cast<int32_t>(disp_w_u);
++  const int32_t disp_h = static_cast<int32_t>(disp_h_u);
++  Sw2DBuffer &dst = sw2d_bufs_[sw2d_slot_];
++  sw2d_slot_ ^= 1U;
++
++  const auto ordered_layers = GetOrderLayersByZPos();
++  if (ordered_layers.empty()) {
++    return nullptr;
++  }
++
++  // Check if bottom layer opaquely covers the full display so we can skip memset.
++  bool bottom_covers_full = false;
++  {
++    const auto &ld0 = ordered_layers[0]->GetLayerData();
++    if (ld0.bi.has_value()) {
++      const IRect df0 = ld0.pi.display_frame.i_rect.value_or(
++          IRect{0, 0, disp_w, disp_h});
++      const bool opaque0 =
++          (ld0.bi->blend_mode == BufferBlendMode::kNone ||
++           ld0.bi->format == DRM_FORMAT_XBGR8888) &&
++          ld0.pi.alpha >= 0.999F;
++      bottom_covers_full = opaque0 && df0.left <= 0 && df0.top <= 0 &&
++                           df0.right >= disp_w && df0.bottom >= disp_h;
++    }
++  }
++  if (!bottom_covers_full) {
++    std::memset(dst.mapped, 0, dst.size);
++  }
++
++  for (const auto *layer : ordered_layers) {
++    const auto &ld = layer->GetLayerData();
++    if (!ld.bi.has_value()) {
++      continue;
++    }
++    const auto &bi = *ld.bi;
++    if (ld.acquire_fence && *ld.acquire_fence >= 0) {
++      sync_wait(*ld.acquire_fence, 1000);
++    }
++
++    const IRect df = ld.pi.display_frame.i_rect.value_or(
++        IRect{0, 0, disp_w, disp_h});
++    const FRect sf = ld.pi.source_crop.f_rect.value_or(
++        FRect{0.0F, 0.0F, static_cast<float>(bi.width),
++              static_cast<float>(bi.height)});
++
++    int32_t dx0 = std::max<int32_t>(0, df.left);
++    int32_t dy0 = std::max<int32_t>(0, df.top);
++    int32_t dx1 = std::min<int32_t>(disp_w, df.right);
++    int32_t dy1 = std::min<int32_t>(disp_h, df.bottom);
++    if (dx0 >= dx1 || dy0 >= dy1) {
++      continue;
++    }
++
++    int32_t sx0 = static_cast<int32_t>(sf.left) + (dx0 - df.left);
++    int32_t sy0 = static_cast<int32_t>(sf.top) + (dy0 - df.top);
++    if (sx0 < 0) {
++      dx0 -= sx0;
++      sx0 = 0;
++    }
++    if (sy0 < 0) {
++      dy0 -= sy0;
++      sy0 = 0;
++    }
++    int32_t copy_w = std::min<int32_t>(dx1 - dx0,
++                                       static_cast<int32_t>(bi.width) - sx0);
++    int32_t copy_h = std::min<int32_t>(dy1 - dy0,
++                                       static_cast<int32_t>(bi.height) - sy0);
++    if (copy_w <= 0 || copy_h <= 0) {
++      continue;
++    }
++
++    const size_t map_len = static_cast<size_t>(bi.offsets[0]) +
++                           static_cast<size_t>(bi.pitches[0]) * bi.height;
++    void *src_map = mmap(nullptr, map_len, PROT_READ, MAP_SHARED,
++                         bi.prime_fds[0], 0);
++    if (src_map == MAP_FAILED) {
++      ALOGE("Sw2D: mmap prime_fd %d failed: %d", bi.prime_fds[0], errno);
++      continue;
++    }
++
++    struct dma_buf_sync sync_start = {
++        .flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ};
++    ioctl(bi.prime_fds[0], DMA_BUF_IOCTL_SYNC, &sync_start);
++
++    const uint8_t *src_base = static_cast<const uint8_t *>(src_map) +
++                              bi.offsets[0];
++    const uint32_t plane_a = static_cast<uint32_t>(
++        std::clamp(static_cast<int32_t>(ld.pi.alpha * 255.0F + 0.5F), 0, 255));
++    const bool is_opaque = (bi.blend_mode == BufferBlendMode::kNone ||
++                            bi.format == DRM_FORMAT_XBGR8888) &&
++                           plane_a == 255U;
++
++    if (is_opaque) {
++      if (dx0 == 0 && sx0 == 0 && copy_w == disp_w &&
++          dst.pitch == bi.pitches[0]) {
++        std::memcpy(dst.mapped + static_cast<size_t>(dy0) * dst.pitch,
++                    src_base + static_cast<size_t>(sy0) * bi.pitches[0],
++                    static_cast<size_t>(copy_h) * dst.pitch);
++      } else {
++        const size_t row_bytes = static_cast<size_t>(copy_w) * 4U;
++        for (int32_t y = 0; y < copy_h; ++y) {
++          uint8_t *drow = dst.mapped +
++                          static_cast<size_t>(dy0 + y) * dst.pitch +
++                          static_cast<size_t>(dx0) * 4U;
++          const uint8_t *srow = src_base +
++                                static_cast<size_t>(sy0 + y) * bi.pitches[0] +
++                                static_cast<size_t>(sx0) * 4U;
++          std::memcpy(drow, srow, row_bytes);
++        }
++      }
++    } else if (bi.blend_mode == BufferBlendMode::kPreMult && plane_a == 255U) {
++      for (int32_t y = 0; y < copy_h; ++y) {
++        auto *drow = reinterpret_cast<uint32_t *>(
++            dst.mapped + static_cast<size_t>(dy0 + y) * dst.pitch +
++            static_cast<size_t>(dx0) * 4U);
++        const auto *srow = reinterpret_cast<const uint32_t *>(
++            src_base + static_cast<size_t>(sy0 + y) * bi.pitches[0] +
++            static_cast<size_t>(sx0) * 4U);
++        int32_t x = 0;
++        for (; x + 4 <= copy_w; x += 4) {
++          uint32_t s0 = srow[x];
++          uint32_t s1 = srow[x + 1];
++          uint32_t s2 = srow[x + 2];
++          uint32_t s3 = srow[x + 3];
++          if (((s0 | s1 | s2 | s3) & 0xff000000U) == 0U) {
++            continue;
++          }
++          if (((s0 & s1 & s2 & s3) & 0xff000000U) == 0xff000000U) {
++            drow[x] = s0;
++            drow[x + 1] = s1;
++            drow[x + 2] = s2;
++            drow[x + 3] = s3;
++            continue;
++          }
++          drow[x] = Sw2DBlendPreMult(drow[x], s0, 255U);
++          drow[x + 1] = Sw2DBlendPreMult(drow[x + 1], s1, 255U);
++          drow[x + 2] = Sw2DBlendPreMult(drow[x + 2], s2, 255U);
++          drow[x + 3] = Sw2DBlendPreMult(drow[x + 3], s3, 255U);
++        }
++        for (; x < copy_w; ++x) {
++          uint32_t s = srow[x];
++          if ((s & 0xff000000U) != 0U) {
++            drow[x] = Sw2DBlendPreMult(drow[x], s, 255U);
++          }
++        }
++      }
++    } else if (plane_a > 0U) {
++      const bool use_premult = (bi.blend_mode == BufferBlendMode::kPreMult);
++      for (int32_t y = 0; y < copy_h; ++y) {
++        auto *drow = reinterpret_cast<uint32_t *>(
++            dst.mapped + static_cast<size_t>(dy0 + y) * dst.pitch +
++            static_cast<size_t>(dx0) * 4U);
++        const auto *srow = reinterpret_cast<const uint32_t *>(
++            src_base + static_cast<size_t>(sy0 + y) * bi.pitches[0] +
++            static_cast<size_t>(sx0) * 4U);
++        for (int32_t x = 0; x < copy_w; ++x) {
++          uint32_t s = srow[x];
++          if (bi.format == DRM_FORMAT_XBGR8888) {
++            s |= 0xff000000U;
++          }
++          if ((s & 0xff000000U) == 0U) {
++            continue;
++          }
++          drow[x] = use_premult ? Sw2DBlendPreMult(drow[x], s, plane_a)
++                                : Sw2DBlendCoverage(drow[x], s, plane_a);
++        }
++      }
++    }
++
++    struct dma_buf_sync sync_end = {
++        .flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ};
++    ioctl(bi.prime_fds[0], DMA_BUF_IOCTL_SYNC, &sync_end);
++    munmap(src_map, map_len);
++  }
++
++  LayerData out_layer{};
++  out_layer.bi = dst.bi;
++  out_layer.fb = dst.fb_handle;
++  out_layer.pi.display_frame.i_rect = IRect{0, 0, disp_w, disp_h};
++  out_layer.pi.source_crop.f_rect = FRect{0.0F, 0.0F,
++                                          static_cast<float>(disp_w),
++                                          static_cast<float>(disp_h)};
++  out_layer.pi.alpha = kAlphaOpaque;
++
++  std::vector<LayerData> composition_layers;
++  composition_layers.emplace_back(std::move(out_layer));
++  return LayerToPlaneJoiningPlan::CreateLayerToPlaneJoiningPlan(
++      GetPipe(), std::move(composition_layers), std::nullopt);
++}
++
+ std::shared_ptr<BindingOwner<DrmPlane>> HwcDisplay::GetCursorPlane() const {
+   return pipeline_->GetUsablePlanes().second;
+ }
+diff --git a/hwc/HwcDisplay.h b/hwc/HwcDisplay.h
+index efbeb49..190350b 100644
+--- a/hwc/HwcDisplay.h
++++ b/hwc/HwcDisplay.h
+@@ -398,6 +398,30 @@ class HwcDisplay : public ICompositorDisplay {
+   std::unique_ptr<DisplayConfigurationResultReporter> config_result_reporter_;
+ 
+   std::unique_ptr<BacklightController> backlight_controller_;
++
++  struct Sw2DBuffer {
++    SharedFd drm_fd;
++    uint32_t handle = 0;
++    uint32_t fb_id = 0;
++    uint32_t width = 0;
++    uint32_t height = 0;
++    uint32_t pitch = 0;
++    size_t size = 0;
++    uint8_t *mapped = nullptr;
++    BufferInfo bi{};
++    std::shared_ptr<IDrmFbIdHandle> fb_handle;
++
++    void Reset();
++    ~Sw2DBuffer() { Reset(); }
++  };
++
++  bool CanUseSw2D(const std::vector<const HwcLayer *> &layers) const;
++  bool EnsureSw2DBuffers(uint32_t width, uint32_t height) const;
++  std::unique_ptr<LayerToPlaneJoiningPlan> CompositeSw2D() const;
++
++  mutable Sw2DBuffer sw2d_bufs_[2];
++  mutable uint32_t sw2d_slot_ = 0;
++  bool sw2d_active_ = false;
+ };
+ 
+ }  // namespace android::drm_hwcomposer

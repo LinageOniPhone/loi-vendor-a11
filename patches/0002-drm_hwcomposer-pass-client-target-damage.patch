@@ -1,0 +1,32 @@
+diff --git a/hwc3/ComposerClient.cpp b/hwc3/ComposerClient.cpp
+index 0e5d7d9..56c0755 100644
+--- a/hwc3/ComposerClient.cpp
++++ b/hwc3/ComposerClient.cpp
+@@ -449,6 +449,19 @@ std::optional<DamageInfo> AidlToDamage(
+   return std::make_optional(damage_info);
+ }
+ 
++std::optional<DamageInfo> AidlToDamage(
++    const std::vector<common::Rect>& damage) {
++  DamageInfo damage_info;
++  for (const auto& r : damage) {
++    auto i_rect = AidlToIRect(r);
++    if (i_rect.has_value()) {
++      damage_info.dmg_rects.push_back(i_rect.value());
++    }
++  }
++
++  return std::make_optional(damage_info);
++}
++
+ }  // namespace
+ 
+ static auto ImportFb(HwcDisplay* display,
+@@ -1724,6 +1737,7 @@ void ComposerClient::ExecuteSetDisplayClientTarget(
+       .sample_range = AidlToSampleRange(command.dataspace),
+       .colorspace = AidlToColorspace(command.dataspace),
+       .transfer_func = AidlToTransferFunc(command.dataspace),
++      .damage = AidlToDamage(command.damage),
+   };
+   client_layer.SetLayerProperties(properties);
+ }

@@ -4,7 +4,9 @@
 firmware_directories /vendor/firmware/
 
 # display + gpu (DRM/KMS, software GLES/Vulkan render nodes, apple_dsi_bl)
-/dev/dri/card*            0660   system     graphics
+# simpledrm only exposes /dev/dri/card0 (no renderD* node), and mapper.minigbm
+# opens it in-process inside every app (SystemUI, Launcher3, etc.).
+/dev/dri/card*            0666   system     graphics
 /dev/dri/renderD*         0666   system     graphics
 /dev/dma_heap/system      0444   system     system
 /sys/devices/platform/soc/218400000.backlight/backlight/*   brightness   0664   system   system
