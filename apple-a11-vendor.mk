@@ -32,7 +32,9 @@ PRODUCT_COPY_FILES += \
     $(LOI_A11_VENDOR_PATH)/etc/fstab.apple_a11:$(TARGET_COPY_OUT_RAMDISK)/fstab.apple_a11 \
     $(LOI_A11_VENDOR_PATH)/etc/fstab.apple_a11:$(TARGET_COPY_OUT_VENDOR)/etc/fstab.apple_a11 \
     $(LOI_A11_VENDOR_PATH)/etc/init/init.apple_a11.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.apple_a11.rc \
+    $(LOI_A11_VENDOR_PATH)/etc/init/wpa_supplicant.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/wpa_supplicant.rc \
     $(LOI_A11_VENDOR_PATH)/etc/ueventd.apple_a11.rc:$(TARGET_COPY_OUT_VENDOR)/etc/ueventd.rc \
+    $(LOI_A11_VENDOR_PATH)/etc/wifi/wpa_supplicant_overlay.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/wpa_supplicant_overlay.conf \
     external/wpa_supplicant_8/wpa_supplicant/wpa_supplicant_template.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/wpa_supplicant.conf \
     hardware/interfaces/audio/aidl/default/audio_effects_config.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio_effects_config.xml \
     frameworks/av/services/audiopolicy/config/audio_policy_volumes.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio_policy_volumes.xml \
@@ -55,6 +57,7 @@ endif
 # Vendor properties. Kept here rather than in init: vendor_init may not set ro.* or
 # the suspend daemon's properties.
 PRODUCT_VENDOR_PROPERTIES += \
+    wifi.interface=wlan0 \
     ro.hardware.hwcomposer=drm \
     ro.vendor.hwc.drm.present_fence_not_reliable=true \
     vendor.hwc.drm.device=/dev/dri/card0 \
@@ -69,6 +72,11 @@ PRODUCT_VENDOR_PROPERTIES += \
     ro.surface_flinger.supports_background_blur=0 \
     ro.sf.blurs_are_expensive=1 \
     ro.launcher.blur.appLaunch=0 \
+    persist.sys.sf.disable_blurs=1 \
+    debug.renderengine.blur_algorithm=none \
+    ro.surface_flinger.enable_layer_caching=true \
+    ro.egl.blobcache.multifile=true \
+    ro.egl.blobcache.multifile_limit=134217728 \
     ro.surface_flinger.use_color_management=false \
     ro.surface_flinger.has_wide_color_display=false \
     ro.surface_flinger.has_HDR_display=false \

@@ -15,5 +15,8 @@ firmware_directories /vendor/firmware/
 # touch-buttons (apple_hidspi_ts, macsmc-input)
 /dev/input/event*         0660   root       input
 
+# bluetooth (hci_uart serdev + rfkill control)
+/dev/rfkill               0660   bluetooth  bluetooth
+
 # sensors-imu (AOP IIO accel/gyro; HAL withheld)
 /dev/iio:device*          0660   system     system

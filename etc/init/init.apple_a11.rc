@@ -5,6 +5,9 @@ on early-init
     # Firmware from the Orchard recipe is staged under /vendor/firmware with the same
     # layout as Orchard's lib/firmware (apple/gfx-t8015.bin, brcm/brcmfmac4357-pcie.*, ...)
     write /sys/module/firmware_class/parameters/path /vendor/firmware
+    # Mainline Linux 7.3 has no /dev/ashmem; force libcutils ashmem API to use memfd
+    # for all apps regardless of targetSdkVersion (fixes Jelly/WebView/Bitmap.asShared).
+    setprop sys.use_memfd true
 
 on init
     # display/gpu: drm_hwcomposer + minigbm over DRM/KMS; GLES is ANGLE on SwiftShader

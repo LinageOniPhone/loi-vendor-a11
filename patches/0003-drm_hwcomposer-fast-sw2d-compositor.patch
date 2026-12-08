@@ -1,8 +1,8 @@
 diff --git a/hwc/HwcDisplay.cpp b/hwc/HwcDisplay.cpp
-index 7f3b7ee..5dc08fd 100644
+index 7f3b7ee..efd9538 100644
 --- a/hwc/HwcDisplay.cpp
 +++ b/hwc/HwcDisplay.cpp
-@@ -18,8 +18,18 @@
+@@ -18,8 +18,24 @@
  
  #include "HwcDisplay.h"
  
@@ -11,17 +11,23 @@ index 7f3b7ee..5dc08fd 100644
 +#include <sync/sync.h>
 +#include <sys/ioctl.h>
 +#include <sys/mman.h>
++#include <sys/stat.h>
 +#include <xf86drm.h>
 +#include <xf86drmMode.h>
 +
++#if defined(__aarch64__)
++#include <arm_neon.h>
++#endif
++
 +#include <algorithm>
  #include <cinttypes>
++#include <cmath>
  #include <cstdint>
 +#include <cstring>
  #include <sstream>
  
  #include <ui/ColorSpace.h>
-@@ -61,6 +71,83 @@ namespace {
+@@ -61,6 +77,172 @@ namespace {
  constexpr auto kFlatteningTimeout = 1s;
  constexpr auto kHdcpRetryTimeout = 1s;
  
@@ -72,6 +78,95 @@ index 7f3b7ee..5dc08fd 100644
 +  return or_c | (og_c << 8) | (ob_c << 16) | (oa_c << 24);
 +}
 +
++#if defined(__aarch64__)
++static inline void Sw2DBlendPreMult4Neon(uint32_t *drow, const uint32_t *srow) {
++  static const uint8x16_t kAlphaIdx = {
++      3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15};
++  uint8x16_t s = vld1q_u8(reinterpret_cast<const uint8_t *>(srow));
++  uint8x16_t sa = vqtbl1q_u8(s, kAlphaIdx);
++  if (vmaxvq_u8(sa) == 0U) {
++    return;
++  }
++  if (vminvq_u8(sa) == 255U) {
++    vst1q_u8(reinterpret_cast<uint8_t *>(drow), s);
++    return;
++  }
++  uint8x16_t d = vld1q_u8(reinterpret_cast<const uint8_t *>(drow));
++  uint8x16_t inv_a = vmvnq_u8(sa);
++  uint16x8_t lo = vmull_u8(vget_low_u8(d), vget_low_u8(inv_a));
++  uint16x8_t hi = vmull_u8(vget_high_u8(d), vget_high_u8(inv_a));
++  lo = vaddq_u16(lo, vdupq_n_u16(128U));
++  hi = vaddq_u16(hi, vdupq_n_u16(128U));
++  lo = vaddq_u16(lo, vshrq_n_u16(lo, 8));
++  hi = vaddq_u16(hi, vshrq_n_u16(hi, 8));
++  uint8x16_t d_scaled = vcombine_u8(vshrn_n_u16(lo, 8), vshrn_n_u16(hi, 8));
++  vst1q_u8(reinterpret_cast<uint8_t *>(drow), vqaddq_u8(s, d_scaled));
++}
++#endif
++
++static inline uint32_t Sw2DLerp2(uint32_t c0, uint32_t c1, uint32_t w) {
++  uint32_t rb0 = c0 & 0x00ff00ffU;
++  uint32_t rb1 = c1 & 0x00ff00ffU;
++  uint32_t ag0 = (c0 >> 8) & 0x00ff00ffU;
++  uint32_t ag1 = (c1 >> 8) & 0x00ff00ffU;
++  uint32_t rb = (rb0 + (((rb1 - rb0) * w) >> 8)) & 0x00ff00ffU;
++  uint32_t ag = (ag0 + (((ag1 - ag0) * w) >> 8)) & 0x00ff00ffU;
++  return rb | (ag << 8);
++}
++
++static inline uint32_t Sw2DSampleBilinear(const uint8_t *src_base,
++                                          uint32_t pitch, int32_t max_x,
++                                          int32_t max_y, int64_t u16,
++                                          int64_t v16) {
++  int32_t x0 = static_cast<int32_t>(u16 >> 16);
++  int32_t y0 = static_cast<int32_t>(v16 >> 16);
++  uint32_t fx = static_cast<uint32_t>((u16 >> 8) & 0xff);
++  uint32_t fy = static_cast<uint32_t>((v16 >> 8) & 0xff);
++  int32_t x1 = x0 + 1;
++  int32_t y1 = y0 + 1;
++  if (x0 < 0) {
++    x0 = x1 = 0;
++    fx = 0;
++  } else if (x0 >= max_x) {
++    x0 = x1 = max_x;
++    fx = 0;
++  }
++  if (y0 < 0) {
++    y0 = y1 = 0;
++    fy = 0;
++  } else if (y0 >= max_y) {
++    y0 = y1 = max_y;
++    fy = 0;
++  }
++  const auto *r0 = reinterpret_cast<const uint32_t *>(
++      src_base + static_cast<size_t>(y0) * pitch);
++  const auto *r1 = reinterpret_cast<const uint32_t *>(
++      src_base + static_cast<size_t>(y1) * pitch);
++  uint32_t top = Sw2DLerp2(r0[x0], r0[x1], fx);
++  uint32_t bot = Sw2DLerp2(r1[x0], r1[x1], fx);
++  return Sw2DLerp2(top, bot, fy);
++}
++
++static inline void Sw2DUnionRect(IRect &acc, bool &has_acc, const IRect &r,
++                                 int32_t disp_w, int32_t disp_h) {
++  int32_t l = std::max<int32_t>(0, r.left);
++  int32_t t = std::max<int32_t>(0, r.top);
++  int32_t ri = std::min<int32_t>(disp_w, r.right);
++  int32_t b = std::min<int32_t>(disp_h, r.bottom);
++  if (l >= ri || t >= b) {
++    return;
++  }
++  if (!has_acc) {
++    acc = IRect{l, t, ri, b};
++    has_acc = true;
++  } else {
++    acc.left = std::min(acc.left, l);
++    acc.top = std::min(acc.top, t);
++    acc.right = std::max(acc.right, ri);
++    acc.bottom = std::max(acc.bottom, b);
++  }
++}
++
 +static inline uint32_t Sw2DBlendCoverage(uint32_t dst, uint32_t src,
 +                                         uint32_t plane_a) {
 +  uint32_t sa = src >> 24;
@@ -105,7 +200,7 @@ index 7f3b7ee..5dc08fd 100644
  bool float_equals(float a, float b) {
    const float epsilon = 0.001F;
    return std::abs(a - b) < epsilon;
-@@ -314,7 +401,24 @@ auto HwcDisplay::ValidateStagedComposition() -> std::vector<ChangedLayer> {
+@@ -314,7 +496,25 @@ auto HwcDisplay::ValidateStagedComposition() -> std::vector<ChangedLayer> {
      flatcon_->NewFrame();
    }
  
@@ -126,23 +221,26 @@ index 7f3b7ee..5dc08fd 100644
 +    validated_composition_.emplace(std::move(sw2d_comp));
 +  } else {
 +    sw2d_active_ = false;
++    sw2d_prev_valid_ = false;
 +    validated_composition_.emplace(pipeline_->planner->ValidateDisplay(this));
 +  }
  
    // Iterate through the layers to find which layers actually changed.
    std::vector<ChangedLayer> changed_layers;
-@@ -682,6 +786,10 @@ void HwcDisplay::Deinit() {
+@@ -682,6 +882,12 @@ void HwcDisplay::Deinit() {
      backlight_controller_.reset();
    }
  
 +  sw2d_active_ = false;
++  sw2d_prev_valid_ = false;
++  sw2d_prev_layers_.clear();
 +  sw2d_bufs_[0].Reset();
 +  sw2d_bufs_[1].Reset();
 +
    if (vsync_worker_) {
      vsync_worker_->StopThread();
      vsync_worker_ = {};
-@@ -1069,7 +1177,9 @@ std::optional<AtomicCommitArgs> HwcDisplay::CreateFrameUpdateCommit(
+@@ -1069,7 +1275,9 @@ std::optional<AtomicCommitArgs> HwcDisplay::CreateFrameUpdateCommit(
    }
  
    // Use the cached plan, and update the client target buffer if needed.
@@ -153,7 +251,7 @@ index 7f3b7ee..5dc08fd 100644
      const auto &client_z_order = composition.composition_plan->client_z_order;
      // Client target buffer may be updated since the composition was validated,
      // so get the latest LayerData.
-@@ -1259,6 +1369,350 @@ size_t HwcDisplay::GetNumAvailablePlanes() const {
+@@ -1259,6 +1467,541 @@ size_t HwcDisplay::GetNumAvailablePlanes() const {
    return pipeline_->GetUsablePlanes().first.size();
  }
  
@@ -184,13 +282,33 @@ index 7f3b7ee..5dc08fd 100644
 +bool HwcDisplay::CanUseSw2D(
 +    const std::vector<const HwcLayer *> &layers) const {
 +  if (!pipeline_ || pipeline_->writeback_connector || CtmByGpu() ||
-+      GetNumAvailablePlanes() != 1 || layers.size() < 2) {
++      GetNumAvailablePlanes() != 1 || layers.empty()) {
 +    return false;
 +  }
 +
 +  const auto [disp_w, disp_h] = GetSize();
 +  if (disp_w == 0 || disp_h == 0) {
 +    return false;
++  }
++
++  // If there is only 1 fullscreen 1:1 opaque layer, let DRM scan it out
++  // directly; otherwise (scaled, offset, or translucent) simpledrm rejects it,
++  // so handle it in Sw2D instead of falling back to SwiftShader CLIENT.
++  if (layers.size() == 1) {
++    const auto &ld = layers[0]->GetLayerData();
++    if (layers[0]->GetSfType() == CompositionType::kDevice && ld.bi.has_value()) {
++      const IRect df = ld.pi.display_frame.i_rect.value_or(
++          IRect{0, 0, static_cast<int32_t>(disp_w),
++                static_cast<int32_t>(disp_h)});
++      const bool fullscreen_1to1 = !ld.pi.RequireScalingOrPhasing() &&
++                                   df.left == 0 && df.top == 0 &&
++                                   df.right == static_cast<int32_t>(disp_w) &&
++                                   df.bottom == static_cast<int32_t>(disp_h) &&
++                                   ld.pi.alpha >= 0.999F;
++      if (fullscreen_1to1) {
++        return false;
++      }
++    }
 +  }
 +
 +  for (const auto *layer : layers) {
@@ -214,7 +332,7 @@ index 7f3b7ee..5dc08fd 100644
 +      return false;
 +    }
 +    if (ld.pi.transform.hflip || ld.pi.transform.vflip ||
-+        ld.pi.transform.rotate90 || ld.pi.RequireScalingOrPhasing()) {
++        ld.pi.transform.rotate90) {
 +      return false;
 +    }
 +    if (bi.blend_mode != BufferBlendMode::kNone &&
@@ -242,6 +360,7 @@ index 7f3b7ee..5dc08fd 100644
 +      continue;
 +    }
 +    buf.Reset();
++    sw2d_prev_valid_ = false;
 +
 +    struct drm_mode_create_dumb create = {
 +        .height = height,
@@ -265,6 +384,7 @@ index 7f3b7ee..5dc08fd 100644
 +    if (drmIoctl(*drm_fd, DRM_IOCTL_MODE_MAP_DUMB, &map) != 0) {
 +      ALOGE("Sw2D: DRM_IOCTL_MODE_MAP_DUMB failed: %d", errno);
 +      buf.Reset();
++    sw2d_prev_valid_ = false;
 +      return false;
 +    }
 +
@@ -273,6 +393,7 @@ index 7f3b7ee..5dc08fd 100644
 +    if (ptr == MAP_FAILED) {
 +      ALOGE("Sw2D: mmap dumb buffer failed: %d", errno);
 +      buf.Reset();
++    sw2d_prev_valid_ = false;
 +      return false;
 +    }
 +    buf.mapped = static_cast<uint8_t *>(ptr);
@@ -284,6 +405,7 @@ index 7f3b7ee..5dc08fd 100644
 +                      pitches, offsets, &buf.fb_id, 0) != 0) {
 +      ALOGE("Sw2D: drmModeAddFB2 failed: %d", errno);
 +      buf.Reset();
++    sw2d_prev_valid_ = false;
 +      return false;
 +    }
 +
@@ -313,6 +435,7 @@ index 7f3b7ee..5dc08fd 100644
 +
 +  const int32_t disp_w = static_cast<int32_t>(disp_w_u);
 +  const int32_t disp_h = static_cast<int32_t>(disp_h_u);
++  const IRect full_rect{0, 0, disp_w, disp_h};
 +  Sw2DBuffer &dst = sw2d_bufs_[sw2d_slot_];
 +  sw2d_slot_ ^= 1U;
 +
@@ -321,179 +444,345 @@ index 7f3b7ee..5dc08fd 100644
 +    return nullptr;
 +  }
 +
-+  // Check if bottom layer opaquely covers the full display so we can skip memset.
-+  bool bottom_covers_full = false;
-+  {
-+    const auto &ld0 = ordered_layers[0]->GetLayerData();
-+    if (ld0.bi.has_value()) {
-+      const IRect df0 = ld0.pi.display_frame.i_rect.value_or(
-+          IRect{0, 0, disp_w, disp_h});
-+      const bool opaque0 =
-+          (ld0.bi->blend_mode == BufferBlendMode::kNone ||
-+           ld0.bi->format == DRM_FORMAT_XBGR8888) &&
-+          ld0.pi.alpha >= 0.999F;
-+      bottom_covers_full = opaque0 && df0.left <= 0 && df0.top <= 0 &&
-+                           df0.right >= disp_w && df0.bottom >= disp_h;
-+    }
-+  }
-+  if (!bottom_covers_full) {
-+    std::memset(dst.mapped, 0, dst.size);
-+  }
-+
++  // Snapshot current layers and compute display-space damage rect so both
++  // Sw2D compositing and simpledrm's Bayer LUT + WC blit only touch changed
++  // pixels.
++  std::vector<Sw2DLayerKey> curr_layers;
++  curr_layers.reserve(ordered_layers.size());
 +  for (const auto *layer : ordered_layers) {
 +    const auto &ld = layer->GetLayerData();
-+    if (!ld.bi.has_value()) {
-+      continue;
-+    }
-+    const auto &bi = *ld.bi;
-+    if (ld.acquire_fence && *ld.acquire_fence >= 0) {
-+      sync_wait(*ld.acquire_fence, 1000);
-+    }
-+
-+    const IRect df = ld.pi.display_frame.i_rect.value_or(
-+        IRect{0, 0, disp_w, disp_h});
-+    const FRect sf = ld.pi.source_crop.f_rect.value_or(
-+        FRect{0.0F, 0.0F, static_cast<float>(bi.width),
-+              static_cast<float>(bi.height)});
-+
-+    int32_t dx0 = std::max<int32_t>(0, df.left);
-+    int32_t dy0 = std::max<int32_t>(0, df.top);
-+    int32_t dx1 = std::min<int32_t>(disp_w, df.right);
-+    int32_t dy1 = std::min<int32_t>(disp_h, df.bottom);
-+    if (dx0 >= dx1 || dy0 >= dy1) {
-+      continue;
-+    }
-+
-+    int32_t sx0 = static_cast<int32_t>(sf.left) + (dx0 - df.left);
-+    int32_t sy0 = static_cast<int32_t>(sf.top) + (dy0 - df.top);
-+    if (sx0 < 0) {
-+      dx0 -= sx0;
-+      sx0 = 0;
-+    }
-+    if (sy0 < 0) {
-+      dy0 -= sy0;
-+      sy0 = 0;
-+    }
-+    int32_t copy_w = std::min<int32_t>(dx1 - dx0,
-+                                       static_cast<int32_t>(bi.width) - sx0);
-+    int32_t copy_h = std::min<int32_t>(dy1 - dy0,
-+                                       static_cast<int32_t>(bi.height) - sy0);
-+    if (copy_w <= 0 || copy_h <= 0) {
-+      continue;
-+    }
-+
-+    const size_t map_len = static_cast<size_t>(bi.offsets[0]) +
-+                           static_cast<size_t>(bi.pitches[0]) * bi.height;
-+    void *src_map = mmap(nullptr, map_len, PROT_READ, MAP_SHARED,
-+                         bi.prime_fds[0], 0);
-+    if (src_map == MAP_FAILED) {
-+      ALOGE("Sw2D: mmap prime_fd %d failed: %d", bi.prime_fds[0], errno);
-+      continue;
-+    }
-+
-+    struct dma_buf_sync sync_start = {
-+        .flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ};
-+    ioctl(bi.prime_fds[0], DMA_BUF_IOCTL_SYNC, &sync_start);
-+
-+    const uint8_t *src_base = static_cast<const uint8_t *>(src_map) +
-+                              bi.offsets[0];
-+    const uint32_t plane_a = static_cast<uint32_t>(
-+        std::clamp(static_cast<int32_t>(ld.pi.alpha * 255.0F + 0.5F), 0, 255));
-+    const bool is_opaque = (bi.blend_mode == BufferBlendMode::kNone ||
-+                            bi.format == DRM_FORMAT_XBGR8888) &&
-+                           plane_a == 255U;
-+
-+    if (is_opaque) {
-+      if (dx0 == 0 && sx0 == 0 && copy_w == disp_w &&
-+          dst.pitch == bi.pitches[0]) {
-+        std::memcpy(dst.mapped + static_cast<size_t>(dy0) * dst.pitch,
-+                    src_base + static_cast<size_t>(sy0) * bi.pitches[0],
-+                    static_cast<size_t>(copy_h) * dst.pitch);
-+      } else {
-+        const size_t row_bytes = static_cast<size_t>(copy_w) * 4U;
-+        for (int32_t y = 0; y < copy_h; ++y) {
-+          uint8_t *drow = dst.mapped +
-+                          static_cast<size_t>(dy0 + y) * dst.pitch +
-+                          static_cast<size_t>(dx0) * 4U;
-+          const uint8_t *srow = src_base +
-+                                static_cast<size_t>(sy0 + y) * bi.pitches[0] +
-+                                static_cast<size_t>(sx0) * 4U;
-+          std::memcpy(drow, srow, row_bytes);
-+        }
++    Sw2DLayerKey key{};
++    if (ld.bi.has_value()) {
++      struct stat st{};
++      if (fstat(ld.bi->prime_fds[0], &st) == 0) {
++        key.buf_ino = static_cast<uint64_t>(st.st_ino);
 +      }
-+    } else if (bi.blend_mode == BufferBlendMode::kPreMult && plane_a == 255U) {
-+      for (int32_t y = 0; y < copy_h; ++y) {
-+        auto *drow = reinterpret_cast<uint32_t *>(
-+            dst.mapped + static_cast<size_t>(dy0 + y) * dst.pitch +
-+            static_cast<size_t>(dx0) * 4U);
-+        const auto *srow = reinterpret_cast<const uint32_t *>(
-+            src_base + static_cast<size_t>(sy0 + y) * bi.pitches[0] +
-+            static_cast<size_t>(sx0) * 4U);
-+        int32_t x = 0;
-+        for (; x + 4 <= copy_w; x += 4) {
-+          uint32_t s0 = srow[x];
-+          uint32_t s1 = srow[x + 1];
-+          uint32_t s2 = srow[x + 2];
-+          uint32_t s3 = srow[x + 3];
-+          if (((s0 | s1 | s2 | s3) & 0xff000000U) == 0U) {
-+            continue;
-+          }
-+          if (((s0 & s1 & s2 & s3) & 0xff000000U) == 0xff000000U) {
-+            drow[x] = s0;
-+            drow[x + 1] = s1;
-+            drow[x + 2] = s2;
-+            drow[x + 3] = s3;
-+            continue;
-+          }
-+          drow[x] = Sw2DBlendPreMult(drow[x], s0, 255U);
-+          drow[x + 1] = Sw2DBlendPreMult(drow[x + 1], s1, 255U);
-+          drow[x + 2] = Sw2DBlendPreMult(drow[x + 2], s2, 255U);
-+          drow[x + 3] = Sw2DBlendPreMult(drow[x + 3], s3, 255U);
-+        }
-+        for (; x < copy_w; ++x) {
-+          uint32_t s = srow[x];
-+          if ((s & 0xff000000U) != 0U) {
-+            drow[x] = Sw2DBlendPreMult(drow[x], s, 255U);
-+          }
-+        }
-+      }
-+    } else if (plane_a > 0U) {
-+      const bool use_premult = (bi.blend_mode == BufferBlendMode::kPreMult);
-+      for (int32_t y = 0; y < copy_h; ++y) {
-+        auto *drow = reinterpret_cast<uint32_t *>(
-+            dst.mapped + static_cast<size_t>(dy0 + y) * dst.pitch +
-+            static_cast<size_t>(dx0) * 4U);
-+        const auto *srow = reinterpret_cast<const uint32_t *>(
-+            src_base + static_cast<size_t>(sy0 + y) * bi.pitches[0] +
-+            static_cast<size_t>(sx0) * 4U);
-+        for (int32_t x = 0; x < copy_w; ++x) {
-+          uint32_t s = srow[x];
-+          if (bi.format == DRM_FORMAT_XBGR8888) {
-+            s |= 0xff000000U;
-+          }
-+          if ((s & 0xff000000U) == 0U) {
-+            continue;
-+          }
-+          drow[x] = use_premult ? Sw2DBlendPreMult(drow[x], s, plane_a)
-+                                : Sw2DBlendCoverage(drow[x], s, plane_a);
-+        }
-+      }
++      key.df = ld.pi.display_frame.i_rect.value_or(full_rect);
++      key.sf = ld.pi.source_crop.f_rect.value_or(
++          FRect{0.0F, 0.0F, static_cast<float>(ld.bi->width),
++                static_cast<float>(ld.bi->height)});
++      key.alpha = ld.pi.alpha;
++      key.blend_mode = ld.bi->blend_mode;
++      key.format = ld.bi->format;
 +    }
-+
-+    struct dma_buf_sync sync_end = {
-+        .flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ};
-+    ioctl(bi.prime_fds[0], DMA_BUF_IOCTL_SYNC, &sync_end);
-+    munmap(src_map, map_len);
++    curr_layers.push_back(key);
 +  }
++
++  IRect curr_damage = full_rect;
++  bool has_damage = false;
++  if (!sw2d_prev_valid_ || curr_layers.size() != sw2d_prev_layers_.size()) {
++    curr_damage = full_rect;
++    has_damage = true;
++  } else {
++    for (size_t idx = 0; idx < curr_layers.size(); ++idx) {
++      const auto &cur = curr_layers[idx];
++      const auto &prv = sw2d_prev_layers_[idx];
++      const auto &ld = ordered_layers[idx]->GetLayerData();
++      const bool geom_changed =
++          cur.df.left != prv.df.left || cur.df.top != prv.df.top ||
++          cur.df.right != prv.df.right || cur.df.bottom != prv.df.bottom ||
++          cur.sf.left != prv.sf.left || cur.sf.top != prv.sf.top ||
++          cur.sf.right != prv.sf.right || cur.sf.bottom != prv.sf.bottom ||
++          cur.alpha != prv.alpha || cur.blend_mode != prv.blend_mode ||
++          cur.format != prv.format;
++      if (geom_changed) {
++        Sw2DUnionRect(curr_damage, has_damage, prv.df, disp_w, disp_h);
++        Sw2DUnionRect(curr_damage, has_damage, cur.df, disp_w, disp_h);
++      } else if (cur.buf_ino != prv.buf_ino || cur.buf_ino == 0 ||
++                 !ld.pi.damage.dmg_rects.empty()) {
++        if (!ld.pi.damage.dmg_rects.empty() && cur.sf.Width() > 0.0F &&
++            cur.sf.Height() > 0.0F) {
++          const float sx = static_cast<float>(cur.df.Width()) / cur.sf.Width();
++          const float sy = static_cast<float>(cur.df.Height()) / cur.sf.Height();
++          for (const auto &dr : ld.pi.damage.dmg_rects) {
++            IRect mapped{
++                cur.df.left +
++                    static_cast<int32_t>(std::floor((dr.left - cur.sf.left) * sx)) - 1,
++                cur.df.top +
++                    static_cast<int32_t>(std::floor((dr.top - cur.sf.top) * sy)) - 1,
++                cur.df.left +
++                    static_cast<int32_t>(std::ceil((dr.right - cur.sf.left) * sx)) + 1,
++                cur.df.top +
++                    static_cast<int32_t>(std::ceil((dr.bottom - cur.sf.top) * sy)) + 1,
++            };
++            Sw2DUnionRect(curr_damage, has_damage, mapped, disp_w, disp_h);
++          }
++        } else {
++          Sw2DUnionRect(curr_damage, has_damage, cur.df, disp_w, disp_h);
++        }
++      }
++    }
++  }
++
++  // Render union of current and previous frame damage into this ping-pong
++  // buffer so both double buffers stay pixel-coherent.
++  IRect render_rect = full_rect;
++  if (!sw2d_prev_valid_) {
++    render_rect = full_rect;
++    curr_damage = full_rect;
++    has_damage = true;
++  } else {
++    bool has_render = false;
++    if (has_damage) {
++      Sw2DUnionRect(render_rect, has_render, curr_damage, disp_w, disp_h);
++    }
++    Sw2DUnionRect(render_rect, has_render, sw2d_prev_damage_, disp_w, disp_h);
++    if (!has_render) {
++      render_rect = IRect{0, 0, 0, 0};
++    }
++  }
++
++  const int32_t clip_x0 = render_rect.left;
++  const int32_t clip_y0 = render_rect.top;
++  const int32_t clip_x1 = render_rect.right;
++  const int32_t clip_y1 = render_rect.bottom;
++
++  if (clip_x0 < clip_x1 && clip_y0 < clip_y1) {
++    // Check if bottom layer opaquely covers render_rect so we can skip clear.
++    bool bottom_covers = false;
++    {
++      const auto &ld0 = ordered_layers[0]->GetLayerData();
++      if (ld0.bi.has_value()) {
++        const IRect df0 = ld0.pi.display_frame.i_rect.value_or(full_rect);
++        const bool opaque0 =
++            (ld0.bi->blend_mode == BufferBlendMode::kNone ||
++             ld0.bi->format == DRM_FORMAT_XBGR8888) &&
++            ld0.pi.alpha >= 0.999F;
++        bottom_covers = opaque0 && df0.left <= clip_x0 && df0.top <= clip_y0 &&
++                        df0.right >= clip_x1 && df0.bottom >= clip_y1;
++      }
++    }
++    if (!bottom_covers) {
++      if (clip_x0 == 0 && clip_x1 == disp_w) {
++        std::memset(dst.mapped + static_cast<size_t>(clip_y0) * dst.pitch, 0,
++                    static_cast<size_t>(clip_y1 - clip_y0) * dst.pitch);
++      } else {
++        const size_t row_bytes = static_cast<size_t>(clip_x1 - clip_x0) * 4U;
++        for (int32_t y = clip_y0; y < clip_y1; ++y) {
++          std::memset(dst.mapped + static_cast<size_t>(y) * dst.pitch +
++                          static_cast<size_t>(clip_x0) * 4U,
++                      0, row_bytes);
++        }
++      }
++    }
++
++    for (const auto *layer : ordered_layers) {
++      const auto &ld = layer->GetLayerData();
++      if (!ld.bi.has_value()) {
++        continue;
++      }
++      const auto &bi = *ld.bi;
++      if (ld.acquire_fence && *ld.acquire_fence >= 0) {
++        sync_wait(*ld.acquire_fence, 1000);
++      }
++
++      const IRect df = ld.pi.display_frame.i_rect.value_or(full_rect);
++      const FRect sf = ld.pi.source_crop.f_rect.value_or(
++          FRect{0.0F, 0.0F, static_cast<float>(bi.width),
++                static_cast<float>(bi.height)});
++
++      int32_t dx0 = std::max<int32_t>(clip_x0, df.left);
++      int32_t dy0 = std::max<int32_t>(clip_y0, df.top);
++      int32_t dx1 = std::min<int32_t>(clip_x1, df.right);
++      int32_t dy1 = std::min<int32_t>(clip_y1, df.bottom);
++      if (dx0 >= dx1 || dy0 >= dy1 || df.Width() <= 0 || df.Height() <= 0 ||
++          sf.Width() <= 0.0F || sf.Height() <= 0.0F) {
++        continue;
++      }
++
++      const size_t map_len = static_cast<size_t>(bi.offsets[0]) +
++                             static_cast<size_t>(bi.pitches[0]) * bi.height;
++      void *src_map = mmap(nullptr, map_len, PROT_READ, MAP_SHARED,
++                           bi.prime_fds[0], 0);
++      if (src_map == MAP_FAILED) {
++        ALOGE("Sw2D: mmap prime_fd %d failed: %d", bi.prime_fds[0], errno);
++        continue;
++      }
++
++      struct dma_buf_sync sync_start = {
++          .flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ};
++      ioctl(bi.prime_fds[0], DMA_BUF_IOCTL_SYNC, &sync_start);
++
++      const uint8_t *src_base = static_cast<const uint8_t *>(src_map) +
++                                bi.offsets[0];
++      const uint32_t plane_a = static_cast<uint32_t>(
++          std::clamp(static_cast<int32_t>(ld.pi.alpha * 255.0F + 0.5F), 0, 255));
++      const bool is_opaque = (bi.blend_mode == BufferBlendMode::kNone ||
++                              bi.format == DRM_FORMAT_XBGR8888) &&
++                             plane_a == 255U;
++
++      if (ld.pi.RequireScalingOrPhasing()) {
++        const double scale_x = static_cast<double>(sf.Width()) / df.Width();
++        const double scale_y = static_cast<double>(sf.Height()) / df.Height();
++        const int64_t step_x = static_cast<int64_t>(scale_x * 65536.0);
++        const int64_t step_y = static_cast<int64_t>(scale_y * 65536.0);
++        const int64_t u_start = static_cast<int64_t>(
++            (static_cast<double>(sf.left) + (dx0 - df.left + 0.5) * scale_x -
++             0.5) *
++            65536.0);
++        const int64_t v_start = static_cast<int64_t>(
++            (static_cast<double>(sf.top) + (dy0 - df.top + 0.5) * scale_y -
++             0.5) *
++            65536.0);
++        const int32_t max_x = static_cast<int32_t>(bi.width) - 1;
++        const int32_t max_y = static_cast<int32_t>(bi.height) - 1;
++        const int32_t copy_w = dx1 - dx0;
++        const int32_t copy_h = dy1 - dy0;
++        const bool use_premult = (bi.blend_mode == BufferBlendMode::kPreMult);
++
++        int64_t v = v_start;
++        for (int32_t y = 0; y < copy_h; ++y, v += step_y) {
++          auto *drow = reinterpret_cast<uint32_t *>(
++              dst.mapped + static_cast<size_t>(dy0 + y) * dst.pitch +
++              static_cast<size_t>(dx0) * 4U);
++          int64_t u = u_start;
++          if (is_opaque) {
++            for (int32_t x = 0; x < copy_w; ++x, u += step_x) {
++              drow[x] = Sw2DSampleBilinear(src_base, bi.pitches[0], max_x,
++                                           max_y, u, v);
++            }
++          } else if (plane_a > 0U) {
++            for (int32_t x = 0; x < copy_w; ++x, u += step_x) {
++              uint32_t s = Sw2DSampleBilinear(src_base, bi.pitches[0], max_x,
++                                              max_y, u, v);
++              if (bi.format == DRM_FORMAT_XBGR8888) {
++                s |= 0xff000000U;
++              }
++              if ((s & 0xff000000U) != 0U) {
++                drow[x] = use_premult ? Sw2DBlendPreMult(drow[x], s, plane_a)
++                                      : Sw2DBlendCoverage(drow[x], s, plane_a);
++              }
++            }
++          }
++        }
++      } else {
++        int32_t sx0 = static_cast<int32_t>(std::lround(sf.left)) + (dx0 - df.left);
++        int32_t sy0 = static_cast<int32_t>(std::lround(sf.top)) + (dy0 - df.top);
++        if (sx0 < 0) {
++          dx0 -= sx0;
++          sx0 = 0;
++        }
++        if (sy0 < 0) {
++          dy0 -= sy0;
++          sy0 = 0;
++        }
++        int32_t copy_w = std::min<int32_t>(dx1 - dx0,
++                                           static_cast<int32_t>(bi.width) - sx0);
++        int32_t copy_h = std::min<int32_t>(dy1 - dy0,
++                                           static_cast<int32_t>(bi.height) - sy0);
++        if (copy_w > 0 && copy_h > 0) {
++          if (is_opaque) {
++            if (dx0 == 0 && sx0 == 0 && copy_w == disp_w &&
++                dst.pitch == bi.pitches[0]) {
++              std::memcpy(dst.mapped + static_cast<size_t>(dy0) * dst.pitch,
++                          src_base + static_cast<size_t>(sy0) * bi.pitches[0],
++                          static_cast<size_t>(copy_h) * dst.pitch);
++            } else {
++              const size_t row_bytes = static_cast<size_t>(copy_w) * 4U;
++              for (int32_t y = 0; y < copy_h; ++y) {
++                uint8_t *drow = dst.mapped +
++                                static_cast<size_t>(dy0 + y) * dst.pitch +
++                                static_cast<size_t>(dx0) * 4U;
++                const uint8_t *srow = src_base +
++                                      static_cast<size_t>(sy0 + y) *
++                                          bi.pitches[0] +
++                                      static_cast<size_t>(sx0) * 4U;
++                std::memcpy(drow, srow, row_bytes);
++              }
++            }
++          } else if (bi.blend_mode == BufferBlendMode::kPreMult &&
++                     plane_a == 255U) {
++            for (int32_t y = 0; y < copy_h; ++y) {
++              auto *drow = reinterpret_cast<uint32_t *>(
++                  dst.mapped + static_cast<size_t>(dy0 + y) * dst.pitch +
++                  static_cast<size_t>(dx0) * 4U);
++              const auto *srow = reinterpret_cast<const uint32_t *>(
++                  src_base + static_cast<size_t>(sy0 + y) * bi.pitches[0] +
++                  static_cast<size_t>(sx0) * 4U);
++              int32_t x = 0;
++#if defined(__aarch64__)
++              for (; x + 4 <= copy_w; x += 4) {
++                Sw2DBlendPreMult4Neon(drow + x, srow + x);
++              }
++#else
++              for (; x + 4 <= copy_w; x += 4) {
++                uint32_t s0 = srow[x];
++                uint32_t s1 = srow[x + 1];
++                uint32_t s2 = srow[x + 2];
++                uint32_t s3 = srow[x + 3];
++                if (((s0 | s1 | s2 | s3) & 0xff000000U) == 0U) {
++                  continue;
++                }
++                if (((s0 & s1 & s2 & s3) & 0xff000000U) == 0xff000000U) {
++                  drow[x] = s0;
++                  drow[x + 1] = s1;
++                  drow[x + 2] = s2;
++                  drow[x + 3] = s3;
++                  continue;
++                }
++                drow[x] = Sw2DBlendPreMult(drow[x], s0, 255U);
++                drow[x + 1] = Sw2DBlendPreMult(drow[x + 1], s1, 255U);
++                drow[x + 2] = Sw2DBlendPreMult(drow[x + 2], s2, 255U);
++                drow[x + 3] = Sw2DBlendPreMult(drow[x + 3], s3, 255U);
++              }
++#endif
++              for (; x < copy_w; ++x) {
++                uint32_t s = srow[x];
++                if ((s & 0xff000000U) != 0U) {
++                  drow[x] = Sw2DBlendPreMult(drow[x], s, 255U);
++                }
++              }
++            }
++          } else if (plane_a > 0U) {
++            const bool use_premult = (bi.blend_mode == BufferBlendMode::kPreMult);
++            for (int32_t y = 0; y < copy_h; ++y) {
++              auto *drow = reinterpret_cast<uint32_t *>(
++                  dst.mapped + static_cast<size_t>(dy0 + y) * dst.pitch +
++                  static_cast<size_t>(dx0) * 4U);
++              const auto *srow = reinterpret_cast<const uint32_t *>(
++                  src_base + static_cast<size_t>(sy0 + y) * bi.pitches[0] +
++                  static_cast<size_t>(sx0) * 4U);
++              for (int32_t x = 0; x < copy_w; ++x) {
++                uint32_t s = srow[x];
++                if (bi.format == DRM_FORMAT_XBGR8888) {
++                  s |= 0xff000000U;
++                }
++                if ((s & 0xff000000U) == 0U) {
++                  continue;
++                }
++                drow[x] = use_premult ? Sw2DBlendPreMult(drow[x], s, plane_a)
++                                      : Sw2DBlendCoverage(drow[x], s, plane_a);
++              }
++            }
++          }
++        }
++      }
++
++      struct dma_buf_sync sync_end = {
++          .flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ};
++      ioctl(bi.prime_fds[0], DMA_BUF_IOCTL_SYNC, &sync_end);
++      munmap(src_map, map_len);
++    }
++  }
++
++  sw2d_prev_valid_ = true;
++  sw2d_prev_damage_ = has_damage ? curr_damage : IRect{0, 0, 0, 0};
++  sw2d_prev_layers_ = std::move(curr_layers);
 +
 +  LayerData out_layer{};
 +  out_layer.bi = dst.bi;
 +  out_layer.fb = dst.fb_handle;
-+  out_layer.pi.display_frame.i_rect = IRect{0, 0, disp_w, disp_h};
++  out_layer.pi.display_frame.i_rect = full_rect;
 +  out_layer.pi.source_crop.f_rect = FRect{0.0F, 0.0F,
 +                                          static_cast<float>(disp_w),
 +                                          static_cast<float>(disp_h)};
 +  out_layer.pi.alpha = kAlphaOpaque;
++  if (has_damage && curr_damage.left < curr_damage.right &&
++      curr_damage.top < curr_damage.bottom) {
++    out_layer.pi.damage.dmg_rects.push_back(curr_damage);
++  } else {
++    out_layer.pi.damage.dmg_rects.push_back(IRect{0, 0, 1, 1});
++  }
 +
 +  std::vector<LayerData> composition_layers;
 +  composition_layers.emplace_back(std::move(out_layer));
@@ -505,10 +794,10 @@ index 7f3b7ee..5dc08fd 100644
    return pipeline_->GetUsablePlanes().second;
  }
 diff --git a/hwc/HwcDisplay.h b/hwc/HwcDisplay.h
-index efbeb49..190350b 100644
+index efbeb49..e72de36 100644
 --- a/hwc/HwcDisplay.h
 +++ b/hwc/HwcDisplay.h
-@@ -398,6 +398,30 @@ class HwcDisplay : public ICompositorDisplay {
+@@ -398,6 +398,42 @@ class HwcDisplay : public ICompositorDisplay {
    std::unique_ptr<DisplayConfigurationResultReporter> config_result_reporter_;
  
    std::unique_ptr<BacklightController> backlight_controller_;
@@ -529,12 +818,24 @@ index efbeb49..190350b 100644
 +    ~Sw2DBuffer() { Reset(); }
 +  };
 +
++  struct Sw2DLayerKey {
++    uint64_t buf_ino = 0;
++    IRect df{};
++    FRect sf{};
++    float alpha = 1.0F;
++    BufferBlendMode blend_mode = BufferBlendMode::kUndefined;
++    uint32_t format = 0;
++  };
++
 +  bool CanUseSw2D(const std::vector<const HwcLayer *> &layers) const;
 +  bool EnsureSw2DBuffers(uint32_t width, uint32_t height) const;
 +  std::unique_ptr<LayerToPlaneJoiningPlan> CompositeSw2D() const;
 +
 +  mutable Sw2DBuffer sw2d_bufs_[2];
 +  mutable uint32_t sw2d_slot_ = 0;
++  mutable bool sw2d_prev_valid_ = false;
++  mutable IRect sw2d_prev_damage_{};
++  mutable std::vector<Sw2DLayerKey> sw2d_prev_layers_;
 +  bool sw2d_active_ = false;
  };
  
