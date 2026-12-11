@@ -4,7 +4,7 @@
      AOSP's allocator, composer3, power, health, wifi and bluetooth packages ship
      their own fragments; duplicating them here fails checkvintf.
      Withheld (no implementation yet): audio.core, camera.provider, vibrator,
-     gnss, radio, sensors, media.c2. `loi-vendor-pack validate` keeps this in sync
+     gnss, radio, sensors, media.c2, thermal. `loi-vendor-pack validate` keeps this in sync
      with bridges/subsystems.toml. -->
 <manifest version="7.0" type="device" target-level="202604">
     <hal format="aidl">

@@ -1,0 +1,57 @@
+{
+    "Sensors": [
+        {
+            "Name": "battery-thermal",
+            "Type": "BATTERY",
+            "Optional": true,
+            "Throttling": [
+                {
+                    "Type": "Hot",
+                    "Light": 40,
+                    "Severe": 45,
+                    "Shutdown": 48
+                }
+            ]
+        },
+        {
+            "Name": "soc-thermal",
+            "Type": "SOC",
+            "Optional": true,
+            "Throttling": [
+                {
+                    "Type": "Hot",
+                    "Light": 65
+                }
+            ]
+        },
+        {
+            "Name": "die-thermal",
+            "Type": "CPU",
+            "Optional": true,
+            "Throttling": [
+                {
+                    "Type": "Hot",
+                    "Light": 80,
+                    "Severe": 95
+                }
+            ]
+        }
+    ],
+    "CoolingDevices": [
+        {
+            "Name": "cpufreq-cpu0",
+            "Type": "CPU",
+            "Optional": true
+        },
+        {
+            "Name": "cpufreq-cpu4",
+            "Type": "CPU",
+            "Optional": true
+        },
+        {
+            "Name": "devfreq-204000000.gpu",
+            "Type": "GPU",
+            "Optional": true
+        }
+    ]
+}

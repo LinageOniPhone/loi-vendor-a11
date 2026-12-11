@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LinageOniPhone Contributors <loi@localhost>
+Date: Fri, 11 Dec 2026 00:00:00 +0000
+Subject: [PATCH] drm_hwcomposer: skip missing card nodes during wildcard scan
+
+Inspired by martepato/x-droid
+(device/apple/snowcastle/0003-snowcastle-Optional-DRM-display-drm_hwcomposer-minigbm.patch):
+
+When apple-h10p probes on Apple A11 alongside simpledrm, simpledrm claims
+/dev/dri/card0 first and apple-h10p retires it via
+aperture_remove_conflicting_devices(), registering itself as /dev/dri/card1
+while /dev/dri/card0 disappears.
+
+ResourceManager::Init() previously aborted its "/dev/dri/card%" wildcard
+scan on the first missing card node (stat() != 0 -> break), so card1 was
+never discovered unless hardcoded. Continue scanning through DRM's 64
+primary minor slots instead so a single vendor.hwc.drm.device=/dev/dri/card%
+config seamlessly discovers both simpledrm (card0) and apple-h10p (card0 or
+card1) while skipping non-KMS GPU nodes via DrmDevice::IsKMSDev().
+---
+ drm/ResourceManager.cpp | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/drm/ResourceManager.cpp b/drm/ResourceManager.cpp
+index 7a1d82f..91f0b3c 100644
+--- a/drm/ResourceManager.cpp
++++ b/drm/ResourceManager.cpp
+@@ -65,13 +65,14 @@ void ResourceManager::Init() {
+     }
+   } else {
+     path_pattern.resize(path_pattern.size() - 1);
+-    for (int idx = 0;; ++idx) {
++    constexpr int kMaxDrmCardNodes = 64;
++    for (int idx = 0; idx < kMaxDrmCardNodes; ++idx) {
+       std::ostringstream path;
+       path << path_pattern << idx;
+ 
+       struct stat buf {};
+       if (stat(path.str().c_str(), &buf) != 0)
+-        break;
++        continue;
+ 
+       auto dev = DrmDevice::CreateInstance(path.str(), this, idx);
+       if (dev) {
+-- 
+2.47.0

@@ -12,12 +12,15 @@ use crate::validate::{problems, validate};
 use crate::vendor::{BOARD_PATH, FSTAB_PATH, INIT_PATH, MAKEFILE_PATH, UEVENTD_PATH, VINTF_PATH};
 
 const FILE_CONTEXTS: &str = "sepolicy/vendor/file_contexts";
-const TREE_FILES: [&str; 9] = [
+const TREE_FILES: [&str; 12] = [
     REGISTRY_PATH,
     VINTF_PATH,
     MAKEFILE_PATH,
     FSTAB_PATH,
     INIT_PATH,
+    "etc/init/wpa_supplicant.rc",
+    "etc/thermal/thermal.json",
+    "etc/wifi/wpa_supplicant_overlay.conf",
     UEVENTD_PATH,
     BOARD_PATH,
     FILE_CONTEXTS,
@@ -237,12 +240,15 @@ fn stage_installs_vendor_paths_and_bundle() {
         "etc/ueventd.rc",
         "etc/fstab.apple_a11",
         "etc/init/init.apple_a11.rc",
+        "etc/init/wpa_supplicant.rc",
+        "etc/thermal.json",
+        "etc/wifi/wpa_supplicant_overlay.conf",
         "etc/vintf/manifest.xml",
         "firmware/brcm/BCM.apple,d221.hcd",
     ] {
         assert!(out.path().join(rel).is_file(), "{rel} not staged");
     }
-    assert_eq!((r.config_files, r.firmware_files), (4, 1));
+    assert_eq!((r.config_files, r.firmware_files), (7, 1));
     assert_eq!(r.board.as_deref(), Some("d221"));
     assert!(
         r.missing_firmware

@@ -10,10 +10,8 @@ on early-init
     setprop sys.use_memfd true
 
 on init
-    # display/gpu: drm_hwcomposer + minigbm over DRM/KMS; GLES is ANGLE on SwiftShader
-    # (vulkan.pastel) because the T8015 GPU driver cannot draw yet (Orchard
-    # gpu_desktop = missing). The ro.hardware.* choices are vendor properties in
-    # apple-a11-vendor.mk.
+    # display/gpu: drm_hwcomposer + minigbm over DRM/KMS (apple-h10p or simpledrm
+    # fallback). The ro.hardware.* choices live in apple-a11-vendor.mk.
 
     # power-suspend: T8015 has no firmware sleep state, so Android's "mem" maps to s2idle,
     # the path Orchard verified on d221 (untested on d22, and on Android on either board).
@@ -52,9 +50,16 @@ on boot
     # 2.30 GHz big cores (4-5) stay dedicated to SurfaceFlinger, SwiftShader, and top-app.
     write /dev/cpuset/top-app/cpus 0-5
     write /dev/cpuset/foreground/cpus 0-5
+    write /dev/cpuset/foreground_window/cpus 0-5
     write /dev/cpuset/background/cpus 0-3
     write /dev/cpuset/system-background/cpus 0-3
     write /dev/cpuset/restricted/cpus 0-3
+
+    # Ported from martepato/x-droid (0008-snowcastle-run-the-foreground-app-on-the-performance.patch):
+    # Without an energy model, cpusets alone leave top-app UI threads on the Mistral E-cores
+    # (capacity 431 vs 1024). Setting uclamp.min = 50% exceeds an E-core's capacity so
+    # foreground app threads run on the 2x Monsoon performance cores without a custom PowerHAL.
+    write /dev/cpuctl/top-app/cpu.uclamp.min 50
 
     # display backlight (apple_dsi_bl): android.hardware.lights-service.apple runs as system
     chown system system /sys/class/backlight/218400000.backlight/brightness

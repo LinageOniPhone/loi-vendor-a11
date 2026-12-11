@@ -35,6 +35,7 @@ PRODUCT_COPY_FILES += \
     $(LOI_A11_VENDOR_PATH)/etc/init/init.apple_a11.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.apple_a11.rc \
     $(LOI_A11_VENDOR_PATH)/etc/init/wpa_supplicant.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/wpa_supplicant.rc \
     $(LOI_A11_VENDOR_PATH)/etc/ueventd.apple_a11.rc:$(TARGET_COPY_OUT_VENDOR)/etc/ueventd.rc \
+    $(LOI_A11_VENDOR_PATH)/etc/thermal/thermal.json:$(TARGET_COPY_OUT_VENDOR)/etc/thermal.json \
     $(LOI_A11_VENDOR_PATH)/etc/wifi/wpa_supplicant_overlay.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/wpa_supplicant_overlay.conf \
     external/wpa_supplicant_8/wpa_supplicant/wpa_supplicant_template.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/wpa_supplicant.conf \
     hardware/interfaces/audio/aidl/default/audio_effects_config.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio_effects_config.xml \
@@ -57,11 +58,22 @@ endif
 
 # Vendor properties. Kept here rather than in init: vendor_init may not set ro.* or
 # the suspend daemon's properties.
+#
+# Display / HWC (Ported from martepato/x-droid 0003-snowcastle-Optional-DRM-display):
+# - vendor.hwc.drm.device=/dev/dri/card% with patches/0005-drm_hwcomposer-skip-missing-card-nodes.patch
+#   discovers both simpledrm (/dev/dri/card0) and apple-h10p (/dev/dri/card1 after apple-h10p
+#   retires simpledrm's card0, or card0 when simpledrm is disabled), skipping non-KMS GPU cards.
+# - drm_hwcomposer enables overlay planes by default (ro.vendor.hwc.use_overlay_planes=1), so
+#   apple-h10p's GenPipe 1 overlay plane is used automatically when apple-h10p is active.
+# - ro.vendor.hwc.drm.present_fence_not_reliable=true and
+#   debug.sf.vsync_reactor_ignore_present_fences=true stay enabled for simpledrm compatibility
+#   and remain safe on apple-h10p (whose swap-tag IRQ can complete up to one frame after vblank;
+#   set both to false only when testing strict hardware present-fence pacing on apple-h10p).
 PRODUCT_VENDOR_PROPERTIES += \
     wifi.interface=wlan0 \
     ro.hardware.hwcomposer=drm \
     ro.vendor.hwc.drm.present_fence_not_reliable=true \
-    vendor.hwc.drm.device=/dev/dri/card0 \
+    vendor.hwc.drm.device=/dev/dri/card% \
     ro.hardware.gralloc=minigbm \
     ro.hardware.egl=mesa \
     ro.hardware.vulkan=pastel \
@@ -107,3 +119,11 @@ PRODUCT_VENDOR_PROPERTIES += \
     suspend.backoff_multiplier=2 \
     suspend.failed_suspend_backoff_enabled=true \
     suspend.short_suspend_backoff_enabled=true
+
+# AudioMix wakelock standby fix (Ported from martepato/x-droid 0019-snowcastle-standby):
+# Without an ALSA card on A11, com.android.hardware.audio's StreamPrimary fails on write and
+# audioserver holds the AudioMix wakelock forever after the first UI/notification sound.
+# Setting ro.boot.audio.tinyalsa.ignore_output=true selects StreamPrimary's real-time stub
+# sink so the mixer drains and enters standby normally.
+PRODUCT_VENDOR_PROPERTIES += \
+    ro.boot.audio.tinyalsa.ignore_output=true

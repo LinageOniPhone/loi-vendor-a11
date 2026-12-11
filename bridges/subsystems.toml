@@ -23,7 +23,7 @@ schema = 2
 [[bridge]]
 name = "display"
 orchard_features = ["display", "screen_off", "backlight"]
-kernel_drivers = ["apple_dsi_bl", "simpledrm (iBoot-adopted framebuffer)"]
+kernel_drivers = ["apple-h10p (A11 disp0 KMS)", "apple_dsi_bl", "simpledrm (iBoot-adopted framebuffer)"]
 firmware = []
 sysfs = ["class/drm", "class/backlight"]
 fallback = "none: without DRM/KMS there is no display"
@@ -64,8 +64,8 @@ gpu_desktop = "missing"
 [bridge.hal]
 status = "software"
 aidl = []
-packages = ["libEGL_angle", "libGLESv1_CM_angle", "libGLESv2_angle", "vulkan.pastel"]
-reason = "G10P firmware runs compute only; no drawing path, so GLES/Vulkan are software"
+packages = ["libEGL_angle", "libGLESv1_CM_angle", "libGLESv2_angle", "mesa3d", "vulkan.pastel"]
+reason = "Orchard gpu_desktop is still missing; mesa3d ships alongside ANGLE/SwiftShader fallback"
 
 [[bridge]]
 name = "power-suspend"
@@ -309,3 +309,18 @@ packages = [
     "com.android.hardware.gatekeeper.nonsecure",
 ]
 reason = "Apple SEP has no Linux driver; Android 17 keystore2 requires a KeyMint TEE service to boot"
+
+# Thermal zones config (etc/thermal/thermal.json) ported from martepato/x-droid
+# (patches 0016 + 0018: battery-thermal, soc-thermal, die-thermal + cpufreq/devfreq cooling).
+[[bridge]]
+name = "thermal"
+orchard_features = []
+kernel_drivers = ["apple_t8015_thermal", "macsmc_hwmon", "step_wise (cpufreq/devfreq cooling)"]
+firmware = []
+sysfs = ["class/thermal"]
+fallback = "in-kernel step_wise throttling and 50 C battery emergency poweroff without Android framework thermal notifications"
+[bridge.hal]
+status = "withheld"
+aidl = ["android.hardware.thermal"]
+packages = []
+reason = "etc/thermal/thermal.json (ported from martepato/x-droid) is staged at /vendor/etc/thermal.json for Linaro libpm, but hardware/linaro/libpm is not in this LineageOS tree and AOSP's thermal-service.example only reports hardcoded dummy values"
