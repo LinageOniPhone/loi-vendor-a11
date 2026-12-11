@@ -72,6 +72,7 @@ fn shipped_tree_is_consistent() {
             "android.hardware.health",
             "android.hardware.light",
             "android.hardware.power",
+            "android.hardware.sensors",
             "android.hardware.thermal",
             "android.hardware.wifi",
         ]
@@ -242,6 +243,7 @@ fn stage_installs_vendor_paths_and_bundle() {
         "etc/fstab.apple_a11",
         "etc/init/init.apple_a11.rc",
         "etc/init/wpa_supplicant.rc",
+        "etc/sensors/hals.conf",
         "etc/thermal.json",
         "etc/wifi/wpa_supplicant_overlay.conf",
         "etc/vintf/manifest.xml",
@@ -249,7 +251,7 @@ fn stage_installs_vendor_paths_and_bundle() {
     ] {
         assert!(out.path().join(rel).is_file(), "{rel} not staged");
     }
-    assert_eq!((r.config_files, r.firmware_files), (7, 1));
+    assert_eq!((r.config_files, r.firmware_files), (8, 1));
     assert_eq!(r.board.as_deref(), Some("d221"));
     assert!(
         r.missing_firmware

@@ -1,4 +1,8 @@
-# drm_hwcomposer drives KMS on /dev/dri/card* and allocates scanout buffers.
+# drm_hwcomposer drives KMS on /dev/dri/card*, listens for DRM hotplug uevents,
+# reads/writes panel backlight (apple-dsi-bl), and allocates scanout buffers.
 allow hal_graphics_composer_default gpu_device:dir r_dir_perms;
 allow hal_graphics_composer_default gpu_device:chr_file rw_file_perms;
 allow hal_graphics_composer_default dmabuf_system_heap_device:chr_file r_file_perms;
+allow hal_graphics_composer_default self:netlink_kobject_uevent_socket create_socket_perms_no_ioctl;
+allow hal_graphics_composer_default sysfs_leds:dir r_dir_perms;
+allow hal_graphics_composer_default sysfs_leds:file rw_file_perms;

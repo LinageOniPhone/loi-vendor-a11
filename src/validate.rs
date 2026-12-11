@@ -23,11 +23,12 @@ pub const FSTAB_LABELS: [(&str, &str); 3] = [
 pub const BOOT_LABEL: &str = "loi_boot";
 pub const FIRMWARE_DIR: &str = "/vendor/firmware";
 /// HAL services that system/sepolicy/vendor/file_contexts already labels (android-17.0.0_r2).
-pub const AOSP_LABELLED_SERVICES: [&str; 5] = [
+pub const AOSP_LABELLED_SERVICES: [&str; 6] = [
     "android.hardware.bluetooth-service.default",
     "android.hardware.health-service.example",
     "android.hardware.power-service.example",
     "android.hardware.security.keymint-service",
+    "android.hardware.sensors-service.multihal",
     "android.hardware.wifi-service",
 ];
 /// HAL services labelled by external BOARD_VENDOR_SEPOLICY_DIRS packages
@@ -36,12 +37,13 @@ pub const EXTERNAL_LABELLED_SERVICES: [&str; 1] =
     ["android.hardware.thermal-service.linaro-generic"];
 /// Advertised AIDL HALs whose packages already install VINTF fragments under
 /// /vendor/etc/vintf/manifest/ (duplicating them in etc/vintf/manifest.xml fails checkvintf).
-pub const AOSP_VINTF_FRAGMENT_HALS: [&str; 7] = [
+pub const AOSP_VINTF_FRAGMENT_HALS: [&str; 8] = [
     "android.hardware.bluetooth",
     "android.hardware.graphics.allocator",
     "android.hardware.graphics.composer3",
     "android.hardware.health",
     "android.hardware.power",
+    "android.hardware.sensors",
     "android.hardware.thermal",
     "android.hardware.wifi",
 ];

@@ -16,6 +16,8 @@ PRODUCT_PACKAGES += \
     android.hardware.lights-service.apple \
     android.hardware.power-service.example \
     android.hardware.security.keymint-service \
+    android.hardware.sensors-service.multihal \
+    android.hardware.sensors@2.1-impl.apple-aop \
     android.hardware.thermal-service.linaro-generic \
     android.hardware.wifi-service \
     com.android.hardware.audio \
@@ -37,6 +39,7 @@ PRODUCT_COPY_FILES += \
     $(LOI_A11_VENDOR_PATH)/etc/init/wpa_supplicant.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/wpa_supplicant.rc \
     $(LOI_A11_VENDOR_PATH)/etc/ueventd.apple_a11.rc:$(TARGET_COPY_OUT_VENDOR)/etc/ueventd.rc \
     $(LOI_A11_VENDOR_PATH)/etc/thermal/thermal.json:$(TARGET_COPY_OUT_VENDOR)/etc/thermal.json \
+    $(LOI_A11_VENDOR_PATH)/hal/sensors/hals.conf:$(TARGET_COPY_OUT_VENDOR)/etc/sensors/hals.conf \
     $(LOI_A11_VENDOR_PATH)/etc/wifi/wpa_supplicant_overlay.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/wpa_supplicant_overlay.conf \
     external/wpa_supplicant_8/wpa_supplicant/wpa_supplicant_template.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/wpa_supplicant.conf \
     hardware/interfaces/audio/aidl/default/audio_effects_config.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio_effects_config.xml \
@@ -70,6 +73,12 @@ endif
 #   debug.sf.vsync_reactor_ignore_present_fences=true stay enabled for simpledrm compatibility
 #   and remain safe on apple-h10p (whose swap-tag IRQ can complete up to one frame after vblank;
 #   set both to false only when testing strict hardware present-fence pacing on apple-h10p).
+ifeq ($(LOI_A11_GPU),asahi)
+PRODUCT_VENDOR_PROPERTIES += ro.opengles.version=196610
+else
+PRODUCT_VENDOR_PROPERTIES += ro.opengles.version=196608
+endif
+
 PRODUCT_VENDOR_PROPERTIES += \
     wifi.interface=wlan0 \
     ro.hardware.hwcomposer=drm \
@@ -79,7 +88,6 @@ PRODUCT_VENDOR_PROPERTIES += \
     ro.hardware.egl=mesa \
     ro.hardware.vulkan=pastel \
     ro.cpuvulkan.version=4206592 \
-    ro.opengles.version=196610 \
     debug.hwui.renderer=skiagl \
     debug.renderengine.backend=skiaglthreaded \
     service.sf.prime_shader_cache=0 \

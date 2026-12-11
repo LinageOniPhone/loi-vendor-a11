@@ -53,10 +53,10 @@ packages = [
 [[bridge]]
 name = "gpu"
 orchard_features = ["gpu_desktop"]
-kernel_drivers = ["t8015 GPU driver (linux#119): firmware boots, compute jobs only"]
+kernel_drivers = ["powervr-t8015 (x-droid A11 GPU driver, default)", "powervr (Orchard A11 A/B fallback)"]
 firmware = ["apple/gfx-t8015.bin"]
 sysfs = ["class/drm"]
-fallback = "ANGLE over SwiftShader Vulkan (vulkan.pastel) until geometry/fragment jobs land"
+fallback = "ANGLE over SwiftShader Vulkan (vulkan.pastel) for A/B or software fallback"
 [bridge.orchard.d22]
 gpu_desktop = "missing"
 [bridge.orchard.d221]
@@ -65,7 +65,7 @@ gpu_desktop = "missing"
 status = "software"
 aidl = []
 packages = ["libEGL_angle", "libGLESv1_CM_angle", "libGLESv2_angle", "mesa3d", "vulkan.pastel"]
-reason = "Orchard gpu_desktop is still missing; mesa3d ships alongside ANGLE/SwiftShader fallback"
+reason = "Orchard gpu_desktop is still missing; x-droid Mesa GLES 3.0 (mesa3d) is default with ANGLE/SwiftShader retained for fallback"
 
 [[bridge]]
 name = "power-suspend"
@@ -170,10 +170,10 @@ packages = ["android.hardware.bluetooth-service.default"]
 [[bridge]]
 name = "sensors-imu"
 orchard_features = ["accelerometer", "gyroscope", "light_sensor"]
-kernel_drivers = ["apple_aop_accel", "apple_aop_gyro"]
+kernel_drivers = ["apple_aop_accel", "apple_aop_gyro", "apple_aop_compass", "apple_aop_pressure"]
 firmware = ["apple/aop-t8015.bin", "apple/aop-t8015-ext.bin"]
 sysfs = ["bus/iio/devices"]
-fallback = "no auto-rotate"
+fallback = "no light/proximity HAL without Linux IIO drivers"
 [bridge.orchard.d22]
 accelerometer = "working"
 gyroscope = "working"
@@ -183,10 +183,9 @@ accelerometer = "working"
 gyroscope = "working"
 light_sensor = "missing"
 [bridge.hal]
-status = "withheld"
+status = "advertised"
 aidl = ["android.hardware.sensors"]
-packages = []
-reason = "IIO accel/gyro work in Linux, but no IIO-backed ISensors implementation is packaged here; the AOSP default service only reports fake sensors"
+packages = ["android.hardware.sensors-service.multihal", "android.hardware.sensors@2.1-impl.apple-aop"]
 
 [[bridge]]
 name = "touch-buttons"
@@ -228,7 +227,7 @@ audio_input = "missing"
 status = "software"
 aidl = []
 packages = ["com.android.hardware.audio"]
-reason = "no MCA/codec (snd_soc_apple_mca, cs42l*) driver bound on T8015 yet; AOSP example AIDL audio APEX unblocks Android 17 audioserver/AudioService during boot"
+reason = "the default device tree has no bound iPhone X audio card; the experimental Orchard-based wiring needs speaker and microphone tests before Android can use it"
 
 [[bridge]]
 name = "camera-isp"
@@ -245,7 +244,7 @@ camera = "missing"
 status = "withheld"
 aidl = ["android.hardware.camera.provider"]
 packages = []
-reason = "no H10ISP driver or ISP firmware recipe in Orchard; usb_host is missing too, so no external V4L2 camera"
+reason = "the experimental D22/D221 H10ISP backport and firmware need on-device V4L2 capture tests and an Android provider for the ISP formats"
 
 [[bridge]]
 name = "haptics"
@@ -258,7 +257,7 @@ fallback = "none"
 status = "withheld"
 aidl = ["android.hardware.vibrator"]
 packages = []
-reason = "Orchard has no haptics feature, Taptic Engine driver or firmware recipe output"
+reason = "the iPhone X Taptic Engine is on MCA5, and the codec driver exposes no actuator control for Android"
 
 [[bridge]]
 name = "cellular-gnss"

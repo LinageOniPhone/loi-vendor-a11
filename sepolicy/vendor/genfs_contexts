@@ -11,5 +11,13 @@ genfscon sysfs /devices/platform/soc/236000100.smc/macsmc-power/power_supply  u:
 genfscon sysfs /devices/platform/soc/218400000.backlight                      u:object_r:sysfs_leds:s0
 genfscon sysfs /class/backlight                                               u:object_r:sysfs_leds:s0
 
+# Apple A11 GPU (gpu@204000000, powervr-t8015 / powervr): libdrm reads uevent from SF/bootanim/apps.
+genfscon sysfs /devices/platform/soc/204000000.gpu                            u:object_r:sysfs_gpu:s0
+
 # USB device controller (usbdev@230100000 under bus@230000000), read by init for sys.usb.controller.
 genfscon sysfs /devices/platform/soc/230000000.bus/230100000.usbdev/udc        u:object_r:sysfs_udc:s0
+
+# The AOP driver creates platform children with auto IDs, so label their parent.
+# ueventd grants DAC write access only to the IIO attributes used by the HAL.
+genfscon sysfs /devices/platform/soc/234800000.aop                            u:object_r:sysfs_loi_aop:s0
+genfscon sysfs /bus/iio/devices                                               u:object_r:sysfs_loi_iio_bus:s0
