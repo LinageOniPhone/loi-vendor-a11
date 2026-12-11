@@ -16,3 +16,18 @@ frequencies with AudioRecord. No microphone recording is saved. The test
 requires each tone to exceed its baseline and the other tone's response
 by 20 dB on a common channel. This checks a signal path, not speech
 quality, perceived loudness, or whether both physical speakers work.
+
+## After switching Codec2 on a running phone
+
+SystemUI loads Lock.ogg and Unlock.ogg once at startup. If the decoder was
+missing then, fixing Codec2 leaves those sound IDs unusable. Run
+`tools/audio/refresh-effects.sh TRANSPORT_ID` after the media services have
+rediscovered Vorbis. It restarts SystemUI only if its log shows stale lock
+sound IDs, then runs the effects-only test. The status bar may briefly
+disappear. The vendor image selects AIDL before SystemUI starts, so this
+is a one-time live repair, not a boot service.
+
+Use `tools/audio/test-loopback.sh TRANSPORT_ID --effects` to test the
+framework click, lock, unlock and touch samples without restarting SystemUI
+or opening the microphone. This checks decoding and playback start, not
+the physical lock-screen gesture or audibility.

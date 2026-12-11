@@ -15,7 +15,7 @@ public final class SystemSounds {
             Looper.prepareMainLooper();
             Thread worker = new Thread(() -> {
                 try {
-                    test();
+                    test(args.length > 0 && args[0].equals("--effects"));
                     System.exit(0);
                 } catch (Throwable failure) {
                     failure.printStackTrace();
@@ -30,7 +30,7 @@ public final class SystemSounds {
         }
     }
 
-    static void test() throws Exception {
+    static void test(boolean effectsOnly) throws Exception {
         // Ask the already-running system server to populate its own effect cache.
         Class<?> service = Class.forName("android.media.IAudioService");
         Object binder = Class.forName("android.os.ServiceManager")
@@ -41,6 +41,14 @@ public final class SystemSounds {
         System.out.println("Framework effects loaded=" + ready);
         if (!ready) throw new IllegalStateException("framework sound effects unavailable");
         service.getMethod("playSoundEffect", int.class, int.class).invoke(audio, 0, 0);
+        Thread.sleep(500);
+        if (!effectsOnly) testRingtone();
+        for (String name : new String[]{"Lock", "Unlock", "Effect_Tick"}) {
+            testEffect(name);
+        }
+    }
+
+    static void testRingtone() throws Exception {
         MediaPlayer ring = new MediaPlayer();
         try {
             ring.setAudioAttributes(new AudioAttributes.Builder()
@@ -66,18 +74,21 @@ public final class SystemSounds {
         } finally {
             ring.release();
         }
+    }
+
+    static void testEffect(String name) throws Exception {
         SoundPool pool = new SoundPool.Builder().setMaxStreams(1).setAudioAttributes(
                 new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
                         .build()).build();
         try {
             CompletableFuture<Integer> loaded = new CompletableFuture<>();
             pool.setOnLoadCompleteListener((p, id, status) -> loaded.complete(status));
-            int tick = pool.load("/product/media/audio/ui/Effect_Tick.ogg", 1);
-            if (tick == 0 || loaded.get(4, TimeUnit.SECONDS) != 0 ||
-                    pool.play(tick, 0.5f, 0.5f, 1, 0, 1) == 0)
-                throw new IllegalStateException("touch sound failed");
-            Thread.sleep(350);
-            System.out.println("SoundPool loaded and started Effect_Tick.ogg");
+            int sample = pool.load("/product/media/audio/ui/" + name + ".ogg", 1);
+            if (sample == 0 || loaded.get(4, TimeUnit.SECONDS) != 0 ||
+                    pool.play(sample, 0.5f, 0.5f, 1, 0, 1) == 0)
+                throw new IllegalStateException(name + " failed");
+            Thread.sleep(650);
+            System.out.println("SoundPool loaded and started " + name + ".ogg");
         } finally {
             pool.release();
         }
