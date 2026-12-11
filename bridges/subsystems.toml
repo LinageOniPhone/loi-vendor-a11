@@ -227,7 +227,7 @@ audio_input = "missing"
 status = "software"
 aidl = []
 packages = ["com.android.hardware.audio"]
-reason = "the default device tree has no bound iPhone X audio card; the experimental Orchard-based wiring needs speaker and microphone tests before Android can use it"
+reason = "Audio APEX provides the primary HAL. d221 uses local ASoC wiring and boot firmware outside the Orchard base recipe. d22 retains the stub pending hardware tests."
 
 [[bridge]]
 name = "camera-isp"

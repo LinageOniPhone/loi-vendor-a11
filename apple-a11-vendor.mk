@@ -47,7 +47,7 @@ PRODUCT_COPY_FILES += \
     frameworks/av/services/audiopolicy/config/default_volume_tables.xml:$(TARGET_COPY_OUT_VENDOR)/etc/default_volume_tables.xml \
     frameworks/av/services/audiopolicy/config/r_submix_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/r_submix_audio_policy_configuration.xml \
     frameworks/av/services/audiopolicy/config/bluetooth_with_le_audio_policy_configuration_7_0.xml:$(TARGET_COPY_OUT_VENDOR)/etc/bluetooth_with_le_audio_policy_configuration_7_0.xml \
-    device/google/cuttlefish/shared/config/audio/policy/primary_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/primary_audio_policy_configuration.xml \
+    $(LOI_A11_VENDOR_PATH)/etc/primary_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/primary_audio_policy_configuration.xml \
     device/google/cuttlefish/shared/config/audio/policy/audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio_policy_configuration.xml
 
 # Private firmware is never committed. Stage the verified Orchard bundle from loi-cli
@@ -129,10 +129,9 @@ PRODUCT_VENDOR_PROPERTIES += \
     suspend.failed_suspend_backoff_enabled=true \
     suspend.short_suspend_backoff_enabled=true
 
-# AudioMix wakelock standby fix (Ported from martepato/x-droid 0019-snowcastle-standby):
-# Without an ALSA card on A11, com.android.hardware.audio's StreamPrimary fails on write and
-# audioserver holds the AudioMix wakelock forever after the first UI/notification sound.
-# Setting ro.boot.audio.tinyalsa.ignore_output=true selects StreamPrimary's real-time stub
-# sink so the mixer drains and enters standby normally.
-PRODUCT_VENDOR_PROPERTIES += \
-    ro.boot.audio.tinyalsa.ignore_output=true
+# d221 boots the iPhone X ASoC card. Keep the stub on untested d22.
+ifeq ($(TARGET_PRODUCT),lineage_d221)
+PRODUCT_VENDOR_PROPERTIES += ro.boot.audio.tinyalsa.ignore_output=false
+else
+PRODUCT_VENDOR_PROPERTIES += ro.boot.audio.tinyalsa.ignore_output=true
+endif

@@ -49,14 +49,13 @@ pub const AOSP_VINTF_FRAGMENT_HALS: [&str; 8] = [
 ];
 /// Files outside this tree that apple-a11-vendor.mk may copy: AOSP sources in
 /// every LineageOS 24 checkout, for config that Android 17 ships as a file, not a module.
-pub const AOSP_COPY_SOURCES: [&str; 8] = [
+pub const AOSP_COPY_SOURCES: [&str; 7] = [
     "external/wpa_supplicant_8/wpa_supplicant/wpa_supplicant_template.conf",
     "hardware/interfaces/audio/aidl/default/audio_effects_config.xml",
     "frameworks/av/services/audiopolicy/config/audio_policy_volumes.xml",
     "frameworks/av/services/audiopolicy/config/default_volume_tables.xml",
     "frameworks/av/services/audiopolicy/config/r_submix_audio_policy_configuration.xml",
     "frameworks/av/services/audiopolicy/config/bluetooth_with_le_audio_policy_configuration_7_0.xml",
-    "device/google/cuttlefish/shared/config/audio/policy/primary_audio_policy_configuration.xml",
     "device/google/cuttlefish/shared/config/audio/policy/audio_policy_configuration.xml",
 ];
 /// UDC of the T8015 dwc2 gadget controller (t8015.dtsi usbdev@230100000).

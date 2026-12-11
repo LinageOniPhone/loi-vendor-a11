@@ -1,0 +1,14 @@
+diff --git a/audio/aidl/default/XsdcConversion.cpp b/audio/aidl/default/XsdcConversion.cpp
+index fbda7aa..7aef199 100644
+--- a/audio/aidl/default/XsdcConversion.cpp
++++ b/audio/aidl/default/XsdcConversion.cpp
+@@ -236,7 +236,8 @@ ConversionResult<AudioDevice> createAudioDevice(
+                                ? AudioDeviceAddress::make<AudioDeviceAddress::Tag::id>(
+                                          xDevicePort.getAddress())
+                                : AudioDeviceAddress{}};
+-    if (device.type.type == AudioDeviceType::IN_MICROPHONE && device.type.connection.empty()) {
++    if (!xDevicePort.hasAddress() && device.type.type == AudioDeviceType::IN_MICROPHONE &&
++        device.type.connection.empty()) {
+         device.address = "bottom";
+     } else if (device.type.type == AudioDeviceType::IN_MICROPHONE_BACK &&
+                device.type.connection.empty()) {
