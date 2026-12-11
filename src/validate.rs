@@ -30,14 +30,19 @@ pub const AOSP_LABELLED_SERVICES: [&str; 5] = [
     "android.hardware.security.keymint-service",
     "android.hardware.wifi-service",
 ];
-/// Advertised AIDL HALs whose AOSP packages already install VINTF fragments under
+/// HAL services labelled by external BOARD_VENDOR_SEPOLICY_DIRS packages
+/// (hardware/linaro/libpm/sepolicy/thermal/file_contexts).
+pub const EXTERNAL_LABELLED_SERVICES: [&str; 1] =
+    ["android.hardware.thermal-service.linaro-generic"];
+/// Advertised AIDL HALs whose packages already install VINTF fragments under
 /// /vendor/etc/vintf/manifest/ (duplicating them in etc/vintf/manifest.xml fails checkvintf).
-pub const AOSP_VINTF_FRAGMENT_HALS: [&str; 6] = [
+pub const AOSP_VINTF_FRAGMENT_HALS: [&str; 7] = [
     "android.hardware.bluetooth",
     "android.hardware.graphics.allocator",
     "android.hardware.graphics.composer3",
     "android.hardware.health",
     "android.hardware.power",
+    "android.hardware.thermal",
     "android.hardware.wifi",
 ];
 /// Files outside this tree that apple-a11-vendor.mk may copy: AOSP sources in
@@ -401,6 +406,7 @@ fn check_board(text: &str, p: &mut Vec<String>) {
         format!("LOI_A11_VENDOR_PATH := {TREE_PATH}"),
         format!("DEVICE_MANIFEST_FILE := $(LOI_A11_VENDOR_PATH)/{VINTF_PATH}"),
         format!("BOARD_VENDOR_SEPOLICY_DIRS += $(LOI_A11_VENDOR_PATH)/{SEPOLICY_DIR}"),
+        "BOARD_VENDOR_SEPOLICY_DIRS += hardware/linaro/libpm/sepolicy/thermal".to_owned(),
     ] {
         if !text.lines().any(|l| l.trim() == needle) {
             p.push(format!("{BOARD_PATH}: missing `{needle}`"));
@@ -442,6 +448,12 @@ fn check_sepolicy(reg: &Registry, file_contexts: &str, genfs: &str, p: &mut Vec<
             if labelled_here {
                 p.push(format!(
                     "{fc}: HAL service {pkg} is already labelled by AOSP system/sepolicy/vendor/file_contexts"
+                ));
+            }
+        } else if EXTERNAL_LABELLED_SERVICES.contains(&pkg) {
+            if labelled_here {
+                p.push(format!(
+                    "{fc}: HAL service {pkg} is already labelled by its external BOARD_VENDOR_SEPOLICY_DIRS policy"
                 ));
             }
         } else if !labelled_here {

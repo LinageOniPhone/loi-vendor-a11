@@ -72,6 +72,7 @@ fn shipped_tree_is_consistent() {
             "android.hardware.health",
             "android.hardware.light",
             "android.hardware.power",
+            "android.hardware.thermal",
             "android.hardware.wifi",
         ]
     );
@@ -356,10 +357,17 @@ fn sepolicy_must_label_partitions_and_services() {
     fc.push_str(
         "\n/(vendor|system/vendor)/bin/hw/android\\.hardware\\.power-service\\.example u:object_r:hal_power_default_exec:s0\n",
     );
+    fc.push_str(
+        "/vendor/bin/hw/android\\.hardware\\.thermal-service\\.linaro-generic u:object_r:hal_thermal_linaro_exec:s0\n",
+    );
     fs::write(t.path().join(FILE_CONTEXTS), fc).unwrap();
     assert_problem(
         t.path(),
         "android.hardware.power-service.example is already labelled by AOSP",
+    );
+    assert_problem(
+        t.path(),
+        "android.hardware.thermal-service.linaro-generic is already labelled by its external",
     );
 }
 

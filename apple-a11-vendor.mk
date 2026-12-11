@@ -16,6 +16,7 @@ PRODUCT_PACKAGES += \
     android.hardware.lights-service.apple \
     android.hardware.power-service.example \
     android.hardware.security.keymint-service \
+    android.hardware.thermal-service.linaro-generic \
     android.hardware.wifi-service \
     com.android.hardware.audio \
     com.android.hardware.gatekeeper.nonsecure \

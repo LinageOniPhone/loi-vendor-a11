@@ -320,7 +320,6 @@ firmware = []
 sysfs = ["class/thermal"]
 fallback = "in-kernel step_wise throttling and 50 C battery emergency poweroff without Android framework thermal notifications"
 [bridge.hal]
-status = "withheld"
+status = "advertised"
 aidl = ["android.hardware.thermal"]
-packages = []
-reason = "etc/thermal/thermal.json (ported from martepato/x-droid) is staged at /vendor/etc/thermal.json for Linaro libpm, but hardware/linaro/libpm is not in this LineageOS tree and AOSP's thermal-service.example only reports hardcoded dummy values"
+packages = ["android.hardware.thermal-service.linaro-generic"]

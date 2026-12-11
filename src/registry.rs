@@ -120,11 +120,16 @@ impl Bridge {
             .map(String::as_str)
     }
 
-    /// True if any board has one of this bridge's features at least "untested" in Orchard.
+    /// True if any board has one of this bridge's features at least "untested" in Orchard,
+    /// or (for subsystems not tracked in Orchard's feature vocabulary) if kernel drivers are listed.
     pub fn has_linux_driver(&self) -> bool {
-        self.orchard
-            .values()
-            .flat_map(BTreeMap::values)
-            .any(|s| s == "working" || s == "untested")
+        if self.orchard_features.is_empty() {
+            !self.kernel_drivers.is_empty()
+        } else {
+            self.orchard
+                .values()
+                .flat_map(BTreeMap::values)
+                .any(|s| s == "working" || s == "untested")
+        }
     }
 }

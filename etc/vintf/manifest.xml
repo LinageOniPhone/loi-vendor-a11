@@ -1,10 +1,11 @@
 <!-- Apple A11 (iPhone X d22/d221) device manifest.
      Only HALs that do not install their own VINTF fragment under
      /vendor/etc/vintf/manifest/ belong here (currently our Rust lights service).
-     AOSP's allocator, composer3, power, health, wifi and bluetooth packages ship
-     their own fragments; duplicating them here fails checkvintf.
+     AOSP's allocator, composer3, power, health, wifi and bluetooth packages and
+     Linaro libpm's thermal service ship their own fragments; duplicating them here
+     fails checkvintf.
      Withheld (no implementation yet): audio.core, camera.provider, vibrator,
-     gnss, radio, sensors, media.c2, thermal. `loi-vendor-pack validate` keeps this in sync
+     gnss, radio, sensors, media.c2. `loi-vendor-pack validate` keeps this in sync
      with bridges/subsystems.toml. -->
 <manifest version="7.0" type="device" target-level="202604">
     <hal format="aidl">
