@@ -135,3 +135,7 @@ PRODUCT_VENDOR_PROPERTIES += ro.boot.audio.tinyalsa.ignore_output=false
 else
 PRODUCT_VENDOR_PROPERTIES += ro.boot.audio.tinyalsa.ignore_output=true
 endif
+
+# The swcodec APEX registers IComponentStore/software over AIDL. HIDL
+# discovery leaves only in-process AAC, so SoundPool cannot decode Ogg.
+PRODUCT_VENDOR_PROPERTIES += media.c2.hal.selection=aidl
