@@ -1,0 +1,789 @@
+diff --git a/audio/aidl/default/Android.bp b/audio/aidl/default/Android.bp
+index f46c2ee..a0f16aa 100644
+--- a/audio/aidl/default/Android.bp
++++ b/audio/aidl/default/Android.bp
+@@ -64,6 +64,7 @@ cc_library {
+         "Stream.cpp",
+         "Telephony.cpp",
+         "XsdcConversion.cpp",
++        "alsa/Haptics.cpp",
+         "alsa/Mixer.cpp",
+         "alsa/ModuleAlsa.cpp",
+         "alsa/StreamAlsa.cpp",
+@@ -189,16 +190,21 @@ cc_binary {
+     ],
+     static_libs: [
+         "libaudioserviceexampleimpl",
++        "libvibratorexampleimpl",
+     ],
+     shared_libs: [
+         "android.hardware.bluetooth.audio-impl",
++        "android.hardware.vibrator-V4-ndk",
+         "libaudio_aidl_conversion_common_ndk",
+         "libbluetooth_audio_session_aidl",
+         "liblog",
+         "libmedia_helper",
+         "libstagefright_foundation",
+     ],
+-    srcs: ["main.cpp"],
++    srcs: [
++        "TapticVibrator.cpp",
++        "main.cpp",
++    ],
+     cflags: [
+         "-Wall",
+         "-Wextra",
+diff --git a/audio/aidl/default/TapticVibrator.cpp b/audio/aidl/default/TapticVibrator.cpp
+new file mode 100644
+index 0000000..b0c6f28
+--- /dev/null
++++ b/audio/aidl/default/TapticVibrator.cpp
+@@ -0,0 +1,132 @@
++/*
++ * Copyright (C) 2026 LinageOniPhone
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#define LOG_TAG "AHAL_TapticVibrator"
++#include <android-base/logging.h>
++#include <android/binder_manager.h>
++
++#include <vibrator-impl/Vibrator.h>
++
++#include "TapticVibrator.h"
++#include "alsa/Haptics.h"
++
++namespace aidl::android::hardware::audio::core {
++
++namespace {
++
++using ::aidl::android::hardware::audio::core::alsa::Haptics;
++using ::aidl::android::hardware::vibrator::Effect;
++using ::aidl::android::hardware::vibrator::EffectStrength;
++using ::aidl::android::hardware::vibrator::IVibrator;
++using ::aidl::android::hardware::vibrator::IVibratorCallback;
++
++// IVibrator served from the audio HAL, which owns the speaker PCM whose fourth
++// channel drives the Taptic Engine. Only on/off, amplitude and the basic
++// effects are offered; the example base class covers the rest of the
++// interface, which the framework does not call without the capability bits.
++class TapticVibrator : public ::aidl::android::hardware::vibrator::Vibrator {
++  public:
++    ndk::ScopedAStatus getCapabilities(int32_t* _aidl_return) override {
++        *_aidl_return = IVibrator::CAP_ON_CALLBACK | IVibrator::CAP_PERFORM_CALLBACK |
++                        IVibrator::CAP_AMPLITUDE_CONTROL;
++        return ndk::ScopedAStatus::ok();
++    }
++
++    ndk::ScopedAStatus off() override {
++        Haptics::get().stop();
++        return ndk::ScopedAStatus::ok();
++    }
++
++    ndk::ScopedAStatus on(int32_t timeoutMs,
++                          const std::shared_ptr<IVibratorCallback>& callback) override {
++        if (timeoutMs <= 0) return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
++        Haptics::get().play(Haptics::pulse(timeoutMs, 1.0f), completion(callback), true);
++        return ndk::ScopedAStatus::ok();
++    }
++
++    ndk::ScopedAStatus setAmplitude(float amplitude) override {
++        if (!(amplitude > 0.0f && amplitude <= 1.0f)) {
++            return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
++        }
++        Haptics::get().setAmplitude(amplitude);
++        return ndk::ScopedAStatus::ok();
++    }
++
++    ndk::ScopedAStatus getSupportedEffects(std::vector<Effect>* _aidl_return) override {
++        *_aidl_return = {Effect::CLICK,       Effect::TICK, Effect::TEXTURE_TICK,
++                         Effect::HEAVY_CLICK, Effect::THUD, Effect::POP};
++        return ndk::ScopedAStatus::ok();
++    }
++
++    ndk::ScopedAStatus perform(Effect effect, EffectStrength strength,
++                               const std::shared_ptr<IVibratorCallback>& callback,
++                               int32_t* _aidl_return) override {
++        float scale;
++        switch (strength) {
++            case EffectStrength::LIGHT:
++                scale = 0.5f;
++                break;
++            case EffectStrength::MEDIUM:
++                scale = 0.75f;
++                break;
++            case EffectStrength::STRONG:
++                scale = 1.0f;
++                break;
++            default:
++                return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
++        }
++        std::vector<int16_t> waveform;
++        switch (effect) {
++            case Effect::TICK:
++            case Effect::TEXTURE_TICK:
++                waveform = Haptics::pulse(12, 0.7f * scale);
++                break;
++            case Effect::CLICK:
++            case Effect::POP:
++                waveform = Haptics::pulse(20, scale);
++                break;
++            case Effect::HEAVY_CLICK:
++            case Effect::THUD:
++                waveform = Haptics::pulse(35, scale);
++                break;
++            default:
++                return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
++        }
++        *_aidl_return = Haptics::get().play(std::move(waveform), completion(callback));
++        return ndk::ScopedAStatus::ok();
++    }
++
++  private:
++    static std::function<void()> completion(const std::shared_ptr<IVibratorCallback>& callback) {
++        if (callback == nullptr) return nullptr;
++        return [callback] { callback->onComplete(); };
++    }
++};
++
++}  // namespace
++
++void registerTapticVibrator() {
++    if (!Haptics::get().available()) return;
++    static std::shared_ptr<TapticVibrator> vibrator = ndk::SharedRefBase::make<TapticVibrator>();
++    const std::string fqn = std::string(IVibrator::descriptor) + "/default";
++    if (AServiceManager_addService(vibrator->asBinder().get(), fqn.c_str()) != STATUS_OK) {
++        LOG(ERROR) << __func__ << ": failed to register " << fqn;
++        return;
++    }
++    LOG(INFO) << __func__ << ": registered " << fqn;
++}
++
++}  // namespace aidl::android::hardware::audio::core
+diff --git a/audio/aidl/default/TapticVibrator.h b/audio/aidl/default/TapticVibrator.h
+new file mode 100644
+index 0000000..8e4a9dd
+--- /dev/null
++++ b/audio/aidl/default/TapticVibrator.h
+@@ -0,0 +1,25 @@
++/*
++ * Copyright (C) 2026 LinageOniPhone
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++
++namespace aidl::android::hardware::audio::core {
++
++// Registers android.hardware.vibrator.IVibrator/default when the primary card
++// drives a Taptic Engine through alsa::Haptics; does nothing otherwise.
++void registerTapticVibrator();
++
++}  // namespace aidl::android::hardware::audio::core
+diff --git a/audio/aidl/default/alsa/Haptics.cpp b/audio/aidl/default/alsa/Haptics.cpp
+new file mode 100644
+index 0000000..d364d88
+--- /dev/null
++++ b/audio/aidl/default/alsa/Haptics.cpp
+@@ -0,0 +1,269 @@
++/*
++ * Copyright (C) 2026 LinageOniPhone
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#define LOG_TAG "AHAL_Haptics"
++#include <android-base/logging.h>
++
++#include <algorithm>
++#include <cmath>
++#include <utility>
++
++#include <tinyalsa/asoundlib.h>
++
++#include "Haptics.h"
++
++namespace aidl::android::hardware::audio::core::alsa {
++
++namespace {
++
++constexpr char kSwitch[] = "Haptics Switch";
++constexpr unsigned kPeriodFrames = 480;  // 10 ms
++constexpr unsigned kPeriodCount = 4;
++// Keep the amplifier on until the last samples have left the stream's ALSA
++// buffer (a few periods) before switching it off.
++constexpr auto kTail = std::chrono::milliseconds(100);
++constexpr int kRampMs = 3;
++
++}  // namespace
++
++Haptics& Haptics::get() {
++    static Haptics* instance = new Haptics();  // Never destroyed: the worker outlives main.
++    return *instance;
++}
++
++bool Haptics::available() {
++    std::call_once(mProbeOnce, [this] {
++        if (struct mixer* mixer = mixer_open(kCard); mixer != nullptr) {
++            mAvailable = mixer_get_ctl_by_name(mixer, kSwitch) != nullptr;
++            mixer_close(mixer);
++        }
++        LOG(INFO) << "Taptic haptics channel " << (mAvailable ? "available" : "not present");
++        if (mAvailable) setSwitch(false);  // Never inherit an amplifier left on.
++    });
++    return mAvailable;
++}
++
++std::vector<int16_t> Haptics::pulse(int durationMs, float amplitude) {
++    durationMs = std::clamp(durationMs, 0, kMaxVibrationMs);
++    amplitude = std::clamp(amplitude, 0.0f, 1.0f);
++    const size_t n = static_cast<size_t>(durationMs) * kRate / 1000;
++    const size_t ramp = std::min<size_t>(kRampMs * kRate / 1000, n / 2);
++    std::vector<int16_t> out(n);
++    const float peak = amplitude * kMaxPeak;
++    for (size_t i = 0; i < n; ++i) {
++        float env = 1.0f;
++        if (ramp > 0 && i < ramp) {
++            env = 0.5f - 0.5f * std::cos(static_cast<float>(M_PI) * i / ramp);
++        } else if (ramp > 0 && n - 1 - i < ramp) {
++            env = 0.5f - 0.5f * std::cos(static_cast<float>(M_PI) * (n - 1 - i) / ramp);
++        }
++        out[i] = static_cast<int16_t>(std::lround(
++                peak * env * std::sin(2.0f * static_cast<float>(M_PI) * kResonanceHz * i / kRate)));
++    }
++    return out;
++}
++
++void Haptics::setAmplitude(float amplitude) {
++    std::lock_guard l(mLock);
++    mAmplitude = amplitude;
++}
++
++int Haptics::play(std::vector<int16_t> waveform, std::function<void()> done, bool timed) {
++    if (!available()) {
++        if (done) done();
++        return 0;
++    }
++    std::call_once(mWorkerOnce, [this] { mWorker = std::thread(&Haptics::worker, this); });
++    std::function<void()> replaced;
++    int queuedMs;
++    {
++        std::lock_guard l(mLock);
++        const auto now = std::chrono::steady_clock::now();
++        std::chrono::milliseconds used{0};
++        while (!mHistory.empty() && now - mHistory.front().first > kDutyWindow) {
++            mHistory.pop_front();
++        }
++        for (const auto& [start, length] : mHistory) used += length;
++        const size_t budget = std::max<int64_t>((kMaxOnPerWindow - used).count(), 0) * kRate / 1000;
++        if (waveform.size() > budget) {
++            LOG(WARNING) << __func__ << ": duty-cycle limit, " << waveform.size()
++                         << " requested, available " << budget << " frames";
++            waveform.clear();  // Never truncate a pulse in the middle of a ramp.
++        }
++        queuedMs = static_cast<int>(waveform.size() * 1000 / kRate);
++        if (queuedMs > 0) mHistory.emplace_back(now, std::chrono::milliseconds(queuedMs));
++        replaced = std::move(mDone);
++        if (queuedMs)
++            mDone = std::exchange(done, nullptr);
++        else
++            mDone = nullptr;
++        mTimed = timed;
++        mQueue = std::move(waveform);
++        mPos = 0;
++    }
++    mCv.notify_all();
++    if (replaced) replaced();
++    if (done) done();
++    return queuedMs;
++}
++
++void Haptics::stop() {
++    {
++        std::lock_guard l(mLock);
++        mPos = mQueue.size();
++    }
++    mCv.notify_all();
++}
++
++void Haptics::streamStarting() NO_THREAD_SAFETY_ANALYSIS {
++    if (!available()) return;
++    std::unique_lock l(mLock);
++    mCv.wait(l, [this]() REQUIRES(mLock) { return !mOwnPcm; });
++    ++mStreams;
++}
++
++void Haptics::streamStopped() {
++    if (!available()) return;
++    {
++        std::lock_guard l(mLock);
++        --mStreams;
++    }
++    mCv.notify_all();
++}
++
++size_t Haptics::takeLocked(int16_t* frames, size_t frameCount) {
++    const size_t n = std::min(frameCount, mQueue.size() - std::min(mPos, mQueue.size()));
++    for (size_t i = 0; i < n; ++i) {
++        frames[i * kChannels + kHapticChannel] =
++                static_cast<int16_t>(mQueue[mPos + i] * (mTimed ? mAmplitude : 1.0f));
++    }
++    mPos += n;
++    return n;
++}
++
++bool Haptics::needsFrames() {
++    std::lock_guard l(mLock);
++    return mPowered;
++}
++
++void Haptics::fill(int16_t* frames, size_t frameCount) {
++    bool drained = false;
++    {
++        std::lock_guard l(mLock);
++        if (!mPowered || !hasWorkLocked()) return;
++        takeLocked(frames, frameCount);
++        drained = !hasWorkLocked();
++    }
++    if (drained) mCv.notify_all();
++}
++
++void Haptics::setSwitch(bool on) {
++    struct mixer* mixer = mixer_open(kCard);
++    if (mixer == nullptr) {
++        LOG(ERROR) << __func__ << ": cannot open the mixer of card " << kCard;
++        return;
++    }
++    if (struct mixer_ctl* ctl = mixer_get_ctl_by_name(mixer, kSwitch); ctl != nullptr) {
++        if (mixer_ctl_set_value(ctl, 0, on ? 1 : 0) != 0) {
++            LOG(ERROR) << __func__ << ": cannot set " << kSwitch << " to " << on;
++        }
++    }
++    mixer_close(mixer);
++}
++
++void Haptics::playOwnPcm() {
++    struct pcm_config config = {};
++    config.channels = kChannels;
++    config.rate = kRate;
++    config.period_size = kPeriodFrames;
++    config.period_count = kPeriodCount;
++    config.format = PCM_FORMAT_S16_LE;
++    struct pcm* pcm = pcm_open(kCard, kDevice, PCM_OUT, &config);
++    if (pcm == nullptr || !pcm_is_ready(pcm)) {
++        LOG(ERROR) << __func__ << ": cannot open the speaker PCM: "
++                   << (pcm != nullptr ? pcm_get_error(pcm) : "no memory");
++        if (pcm != nullptr) pcm_close(pcm);
++        std::lock_guard l(mLock);
++        mPos = mQueue.size();  // Drop it rather than retry forever.
++        return;
++    }
++    std::vector<int16_t> period(kPeriodFrames * kChannels);
++    // Play until the queue is empty, then enough silence to flush the buffer.
++    for (unsigned silent = 0; silent < kPeriodCount + 1;) {
++        std::fill(period.begin(), period.end(), 0);
++        {
++            std::lock_guard l(mLock);
++            if (hasWorkLocked()) {
++                takeLocked(period.data(), kPeriodFrames);
++                silent = 0;
++            } else {
++                ++silent;
++            }
++        }
++        if (pcm_writei(pcm, period.data(), kPeriodFrames) < 0) {
++            LOG(ERROR) << __func__ << ": write failed: " << pcm_get_error(pcm);
++            std::lock_guard l(mLock);
++            mPos = mQueue.size();
++            break;
++        }
++    }
++    pcm_close(pcm);
++}
++
++void Haptics::worker() NO_THREAD_SAFETY_ANALYSIS {
++    pthread_setname_np(pthread_self(), "haptics");
++    std::unique_lock l(mLock);
++    for (;;) {
++        mCv.wait(l, [this]() REQUIRES(mLock) { return hasWorkLocked() || mDone != nullptr; });
++        l.unlock();
++        setSwitch(true);
++        l.lock();
++        mPowered = true;
++        // Mixed into a running stream, or played here when none runs. A stream
++        // that stops midway hands the rest back to this loop.
++        while (hasWorkLocked()) {
++            if (mStreams == 0) {
++                mOwnPcm = true;
++                l.unlock();
++                playOwnPcm();
++                l.lock();
++                mOwnPcm = false;
++                mCv.notify_all();
++            } else {
++                if (!mCv.wait_for(l, std::chrono::milliseconds(300), [this]() REQUIRES(mLock) {
++                        return !hasWorkLocked() || mStreams == 0;
++                    })) {
++                    LOG(ERROR) << "Taptic output stalled";
++                    mPos = mQueue.size();
++                }
++                if (!hasWorkLocked()) {
++                    l.unlock();
++                    std::this_thread::sleep_for(kTail);
++                    l.lock();
++                }
++            }
++        }
++        mPowered = false;
++        std::function<void()> done = std::move(mDone);
++        mDone = nullptr;
++        l.unlock();
++        setSwitch(false);
++        if (done) done();
++        l.lock();
++    }
++}
++
++}  // namespace aidl::android::hardware::audio::core::alsa
+diff --git a/audio/aidl/default/alsa/Haptics.h b/audio/aidl/default/alsa/Haptics.h
+new file mode 100644
+index 0000000..8005a72
+--- /dev/null
++++ b/audio/aidl/default/alsa/Haptics.h
+@@ -0,0 +1,105 @@
++/*
++ * Copyright (C) 2026 LinageOniPhone
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++
++#include <android-base/thread_annotations.h>
++
++#include <chrono>
++#include <condition_variable>
++#include <cstdint>
++#include <deque>
++#include <functional>
++#include <mutex>
++#include <optional>
++#include <thread>
++#include <vector>
++
++namespace aidl::android::hardware::audio::core::alsa {
++
++// An actuator driven as an audio channel of the speaker PCM, as on the
++// iPhone 8 and X: the Taptic Engine's amplifier listens to the fourth channel
++// of a 4-channel stream (pad, left, right, haptic) and is powered by the
++// card's "Haptics Switch". The vibrator service queues waveforms here; the
++// primary output stream interleaves them while it runs, and the engine plays
++// them on its own PCM when no stream does. Inert on cards without the switch.
++class Haptics {
++  public:
++    static constexpr int kCard = 0;
++    static constexpr int kDevice = 0;
++    static constexpr unsigned kChannels = 4;
++    static constexpr unsigned kHapticChannel = 3;
++    static constexpr unsigned kRate = 48000;
++    static constexpr float kResonanceHz = 170.0f;
++    // The path to the actuator is raw (no protection DSP): keep a hard ceiling
++    // on amplitude, single-vibration length and duty cycle.
++    static constexpr int16_t kMaxPeak = 8191;  // -12 dBFS
++    static constexpr int kMaxVibrationMs = 100;
++    static constexpr std::chrono::milliseconds kDutyWindow{2100};
++    static constexpr std::chrono::milliseconds kMaxOnPerWindow{100};
++
++    static Haptics& get();
++
++    // Whether card 0 exposes "Haptics Switch". Probed once.
++    bool available();
++
++    // A sine burst at the actuator's resonance with raised-cosine ramps.
++    static std::vector<int16_t> pulse(int durationMs, float amplitude);
++    void setAmplitude(float amplitude);
++
++    // Replaces any queued waveform. `done` runs once it has played (or was
++    // replaced or stopped). Returns the duration actually queued in ms, which
++    // the duty-cycle limit may shorten (0: nothing queued).
++    int play(std::vector<int16_t> waveform, std::function<void()> done, bool timed = false);
++    void stop();
++
++    // Output stream side. `streamStarting` blocks while the engine plays on
++    // its own PCM; `fill` writes the haptic channel of `frames` interleaved
++    // 4-channel frames.
++    void streamStarting();
++    void streamStopped();
++    bool needsFrames();
++    void fill(int16_t* frames, size_t frameCount);
++
++  private:
++    Haptics() = default;
++    void worker();
++    void playOwnPcm();
++    void setSwitch(bool on);
++    bool hasWorkLocked() const REQUIRES(mLock) { return mPos < mQueue.size(); }
++    size_t takeLocked(int16_t* frames, size_t frameCount) REQUIRES(mLock);
++
++    std::once_flag mProbeOnce;
++    bool mAvailable = false;
++    std::once_flag mWorkerOnce;
++    std::thread mWorker;
++
++    std::mutex mLock;
++    std::condition_variable mCv;
++    std::vector<int16_t> mQueue GUARDED_BY(mLock);
++    size_t mPos GUARDED_BY(mLock) = 0;
++    std::function<void()> mDone GUARDED_BY(mLock);
++    int mStreams GUARDED_BY(mLock) = 0;
++    float mAmplitude GUARDED_BY(mLock) = 1.0f;
++    bool mTimed GUARDED_BY(mLock) = false;
++    bool mPowered GUARDED_BY(mLock) = false;
++    bool mOwnPcm GUARDED_BY(mLock) = false;
++    // (start, duration) of recent vibrations, for the duty-cycle limit.
++    std::deque<std::pair<std::chrono::steady_clock::time_point, std::chrono::milliseconds>> mHistory
++            GUARDED_BY(mLock);
++};
++
++}  // namespace aidl::android::hardware::audio::core::alsa
+diff --git a/audio/aidl/default/alsa/StreamAlsaBase.cpp b/audio/aidl/default/alsa/StreamAlsaBase.cpp
+index 9316517..e600e7d 100644
+--- a/audio/aidl/default/alsa/StreamAlsaBase.cpp
++++ b/audio/aidl/default/alsa/StreamAlsaBase.cpp
+@@ -24,6 +24,7 @@
+ #include <error/expected_utils.h>
+ #include <media/AidlConversionCppNdk.h>
+ 
++#include "Haptics.h"
+ #include "UtilsAlsa.h"
+ #include "core-impl/StreamAlsaBase.h"
+ 
+@@ -104,8 +105,11 @@ ndk::ScopedAStatus StreamAlsaBase::setGain(float gain) {
+     return ndk::ScopedAStatus::ok();
+ }
+ 
+-::android::status_t StreamAlsaBase::openDeviceProxies(std::vector<alsa::DeviceProxy>* proxies) {
+-    for (const auto& device : getDeviceProfiles()) {
++::android::status_t StreamAlsaBase::openDeviceProxies(std::vector<alsa::DeviceProxy>* proxies,
++                                                     bool allowHaptics) {
++    mHapticFrames = false;
++    const auto profiles = getDeviceProfiles();
++    for (const auto& device : profiles) {
+         if ((device.direction == PCM_OUT && mIsInput) ||
+             (device.direction == PCM_IN && !mIsInput)) {
+             continue;
+@@ -118,6 +122,20 @@ ndk::ScopedAStatus StreamAlsaBase::setGain(float gain) {
+             proxy = alsa::openProxyForExternalDevice(
+                     device, const_cast<struct pcm_config*>(&mConfig.value()),
+                     true /*require_exact_match*/);
++        } else if (allowHaptics && profiles.size() == 1 && mConfig->rate == alsa::Haptics::kRate && !mIsInput && device.card == alsa::Haptics::kCard &&
++                   device.device == alsa::Haptics::kDevice && mConfig->channels == 2 &&
++                   mConfig->format == PCM_FORMAT_S16_LE && alsa::Haptics::get().available()) {
++            struct pcm_config config = mConfig.value();
++            config.channels = alsa::Haptics::kChannels;
++            alsa::Haptics::get().streamStarting();
++            proxy = alsa::openProxyForAttachedDevice(device, &config, mBufferSizeFrames);
++            if (proxy.get() == nullptr) {
++                alsa::Haptics::get().streamStopped();
++                config = mConfig.value();
++                proxy = alsa::openProxyForAttachedDevice(device, &config, mBufferSizeFrames);
++            } else {
++                mHapticFrames = true;
++            }
+         } else {
+             proxy = alsa::openProxyForAttachedDevice(
+                     device, const_cast<struct pcm_config*>(&mConfig.value()), mBufferSizeFrames);
+diff --git a/audio/aidl/default/alsa/StreamAlsaMonoPipe.cpp b/audio/aidl/default/alsa/StreamAlsaMonoPipe.cpp
+index 3738f30..8fee60e 100644
+--- a/audio/aidl/default/alsa/StreamAlsaMonoPipe.cpp
++++ b/audio/aidl/default/alsa/StreamAlsaMonoPipe.cpp
+@@ -19,6 +19,7 @@
+ 
+ #include <media/AidlConversionCppNdk.h>
+ 
++#include "Haptics.h"
+ #include "core-impl/StreamAlsaMonoPipe.h"
+ 
+ using aidl::android::hardware::audio::common::getChannelCount;
+@@ -74,21 +75,27 @@ StreamAlsaMonoPipe::~StreamAlsaMonoPipe() {
+     decltype(mAlsaDeviceProxies) alsaDeviceProxies;
+     decltype(mSources) sources;
+     decltype(mSinks) sinks;
+-    if (::android::status_t status = openDeviceProxies(&alsaDeviceProxies);
+-        status != ::android::OK) {
++    const auto failStart = [&](::android::status_t status) {
++        alsaDeviceProxies.clear();
++        if (mHapticFrames) alsa::Haptics::get().streamStopped();
++        mHapticFrames = false;
+         return status;
++    };
++    if (::android::status_t status = openDeviceProxies(&alsaDeviceProxies, !mIsInput);
++        status != ::android::OK) {
++        return failStart(status);
+     }
+     for (size_t i = 0; i < alsaDeviceProxies.size(); ++i) {
+         auto sink = makeSink(mIsInput);  // Do not block the writer when it is on our thread.
+         if (sink != nullptr) {
+             sinks.push_back(sink);
+         } else {
+-            return ::android::NO_INIT;
++            return failStart(::android::NO_INIT);
+         }
+         if (auto source = makeSource(sink.get()); source != nullptr) {
+             sources.push_back(source);
+         } else {
+-            return ::android::NO_INIT;
++            return failStart(::android::NO_INIT);
+         }
+     }
+     mAlsaDeviceProxies = std::move(alsaDeviceProxies);
+@@ -189,11 +196,31 @@ void StreamAlsaMonoPipe::outputIoThread(size_t idx) {
+ #endif
+     const size_t bufferSize = mBufferSizeFrames * mFrameSizeBytes;
+     std::vector<char> buffer(bufferSize);
++    // Stereo S16 frames widened to alsa::Haptics' (pad, left, right, haptic) layout.
++    std::vector<int16_t> haptic(mHapticFrames ? mBufferSizeFrames * alsa::Haptics::kChannels : 0);
+     while (mIoThreadIsRunning) {
+         ssize_t framesReadOrError = mSources[idx]->read(&buffer[0], mBufferSizeFrames);
++        // An open but idle MonoPipe owns the PCM. Clock silence through it
++        // until the haptic samples and the ALSA playback tail have drained.
++        if (framesReadOrError <= 0 && mHapticFrames && alsa::Haptics::get().needsFrames()) {
++            std::fill(buffer.begin(), buffer.end(), 0);
++            framesReadOrError = mBufferSizeFrames;
++        }
+         if (framesReadOrError > 0) {
+-            int ret = proxy_write_with_retries(mAlsaDeviceProxies[idx].get(), &buffer[0],
+-                                               framesReadOrError * mFrameSizeBytes,
++            const void* out = &buffer[0];
++            size_t outBytes = framesReadOrError * mFrameSizeBytes;
++            if (mHapticFrames) {
++                const auto* stereo = reinterpret_cast<const int16_t*>(&buffer[0]);
++                std::fill(haptic.begin(), haptic.end(), 0);
++                for (ssize_t f = 0; f < framesReadOrError; ++f) {
++                    haptic[f * alsa::Haptics::kChannels + 1] = stereo[2 * f];
++                    haptic[f * alsa::Haptics::kChannels + 2] = stereo[2 * f + 1];
++                }
++                alsa::Haptics::get().fill(haptic.data(), framesReadOrError);
++                out = haptic.data();
++                outBytes = framesReadOrError * alsa::Haptics::kChannels * sizeof(int16_t);
++            }
++            int ret = proxy_write_with_retries(mAlsaDeviceProxies[idx].get(), out, outBytes,
+                                                mReadWriteRetries);
+             // Errors when the stream is being stopped are expected.
+             LOG_IF(WARNING, ret != 0 && mIoThreadIsRunning)
+@@ -229,6 +256,10 @@ void StreamAlsaMonoPipe::teardownIo() {
+     mIoThreads.clear();
+     LOG(DEBUG) << __func__ << ": closing PCM devices";
+     mAlsaDeviceProxies.clear();
++    if (mHapticFrames) {
++        mHapticFrames = false;
++        alsa::Haptics::get().streamStopped();
++    }
+     mSources.clear();
+     mSinks.clear();
+ }
+diff --git a/audio/aidl/default/include/core-impl/StreamAlsaBase.h b/audio/aidl/default/include/core-impl/StreamAlsaBase.h
+index 8d6a85b..05e1395 100644
+--- a/audio/aidl/default/include/core-impl/StreamAlsaBase.h
++++ b/audio/aidl/default/include/core-impl/StreamAlsaBase.h
+@@ -55,7 +55,11 @@ class StreamAlsaBase : public StreamCommonImpl {
+ 
+     // Helper used by subclass start() implementations to open ALSA device proxies.
+     // Returns ::android::NO_INIT if no proxies could be opened, ::android::OK otherwise.
+-    ::android::status_t openDeviceProxies(std::vector<alsa::DeviceProxy>* proxies);
++    // With 'allowHaptics', a stereo S16 output to the card's Taptic-capable PCM opens as
++    // alsa::Haptics' 4-channel layout and sets 'mHapticFrames'; the caller then expands
++    // each stereo frame and lets alsa::Haptics fill the haptic channel.
++    ::android::status_t openDeviceProxies(std::vector<alsa::DeviceProxy>* proxies,
++                                          bool allowHaptics = false);
+ 
+     const size_t mBufferSizeFrames;
+     const size_t mFrameSizeBytes;
+@@ -68,6 +72,8 @@ class StreamAlsaBase : public StreamCommonImpl {
+ 
+     // Opened ALSA device proxies. Populated by start(), cleared by standby()/shutdown().
+     std::vector<alsa::DeviceProxy> mAlsaDeviceProxies;
++    // Set by openDeviceProxies(allowHaptics=true) when the device opened as 4 channels.
++    bool mHapticFrames = false;
+ };
+ 
+ }  // namespace aidl::android::hardware::audio::core
+diff --git a/audio/aidl/default/main.cpp b/audio/aidl/default/main.cpp
+index 590d531..aabc2c3 100644
+--- a/audio/aidl/default/main.cpp
++++ b/audio/aidl/default/main.cpp
+@@ -31,6 +31,8 @@
+ #include "core-impl/Config.h"
+ #include "core-impl/Module.h"
+ 
++#include "TapticVibrator.h"
++
+ using aidl::android::hardware::audio::core::ChildInterface;
+ using aidl::android::hardware::audio::core::Config;
+ using aidl::android::hardware::audio::core::Module;
+@@ -98,6 +100,11 @@ int main() {
+         }
+     }
+ 
++    // The Taptic Engine is a channel of the primary speaker PCM, so its vibrator lives here.
++    if (::android::base::GetProperty("ro.product.vendor.device", "") == "d221") {
++        aidl::android::hardware::audio::core::registerTapticVibrator();
++    }
++
+     ABinderProcess_joinThreadPool();
+     return EXIT_FAILURE;  // should not reach
+ }
+diff --git a/vibrator/aidl/default/Android.bp b/vibrator/aidl/default/Android.bp
+index 902fe74..83d1cc2 100644
+--- a/vibrator/aidl/default/Android.bp
++++ b/vibrator/aidl/default/Android.bp
+@@ -33,6 +33,7 @@ cc_library_static {
+     ],
+     visibility: [
+         ":__subpackages__",
++        "//hardware/interfaces/audio/aidl/default",
+         "//hardware/interfaces/tests/extension/vibrator:__subpackages__",
+     ],
+     target: {

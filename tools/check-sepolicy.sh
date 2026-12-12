@@ -20,7 +20,7 @@ ours=$here/sepolicy/vendor
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-dirs="$aosp/flagging $aosp/public $aosp/private $aosp/vendor $ours"
+dirs="$aosp/flagging $aosp/public $aosp/private $aosp/vendor $ours $here/sepolicy/d221"
 order="flagging_macros security_classes initial_sids access_vectors global_macros
 neverallow_macros mls_macros mls_decl mls policy_capabilities te_macros ioctl_defines
 ioctl_macros nlmsg_defines nlmsg_macros TE roles_decl roles users initial_sid_contexts

@@ -249,15 +249,15 @@ reason = "the experimental D22/D221 H10ISP backport and firmware need on-device 
 [[bridge]]
 name = "haptics"
 orchard_features = []
-kernel_drivers = []
+kernel_drivers = ["aop-spuapp", "t8020-speakers"]
 firmware = []
 sysfs = []
 fallback = "none"
 [bridge.hal]
-status = "withheld"
+status = "advertised"
 aidl = ["android.hardware.vibrator"]
-packages = []
-reason = "the iPhone X Taptic Engine is on MCA5, and the codec driver exposes no actuator control for Android"
+packages = ["com.android.hardware.audio"]
+reason = "d221 only: IVibrator shares the primary speaker PCM via the audio HAL"
 
 [[bridge]]
 name = "cellular-gnss"

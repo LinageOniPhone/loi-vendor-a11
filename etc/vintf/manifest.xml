@@ -4,7 +4,7 @@
      AOSP's allocator, composer3, power, health, wifi, bluetooth and sensors packages and
      Linaro libpm's thermal service ship their own fragments; duplicating them here
      fails checkvintf.
-     Withheld (no implementation yet): audio.core, camera.provider, vibrator,
+     Withheld (no implementation yet): camera.provider,
      gnss, radio, media.c2. `loi-vendor-pack validate` keeps this in sync
      with bridges/subsystems.toml. -->
 <manifest version="7.0" type="device" target-level="202604">

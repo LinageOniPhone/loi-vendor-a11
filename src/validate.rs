@@ -80,7 +80,8 @@ pub fn problems(root: &Path, orchard: Option<&Path>) -> Result<(Registry, Vec<St
     let reg = Registry::load(root)?;
     let mut p = Vec::new();
     check_registry(&reg, &mut p);
-    check_vintf(&reg, &read(root, VINTF_PATH)?, &mut p);
+    let manifests = read(root, VINTF_PATH)? + &read(root, "etc/vintf/taptic.xml")?;
+    check_vintf(&reg, &manifests, &mut p);
     check_makefile(
         root,
         &reg,
@@ -406,6 +407,8 @@ fn check_board(text: &str, p: &mut Vec<String>) {
     for needle in [
         format!("LOI_A11_VENDOR_PATH := {TREE_PATH}"),
         format!("DEVICE_MANIFEST_FILE := $(LOI_A11_VENDOR_PATH)/{VINTF_PATH}"),
+        "DEVICE_MANIFEST_FILE += $(LOI_A11_VENDOR_PATH)/etc/vintf/taptic.xml".to_owned(),
+        "BOARD_VENDOR_SEPOLICY_DIRS += $(LOI_A11_VENDOR_PATH)/sepolicy/d221".to_owned(),
         format!("BOARD_VENDOR_SEPOLICY_DIRS += $(LOI_A11_VENDOR_PATH)/{SEPOLICY_DIR}"),
         "BOARD_VENDOR_SEPOLICY_DIRS += hardware/linaro/libpm/sepolicy/thermal".to_owned(),
     ] {

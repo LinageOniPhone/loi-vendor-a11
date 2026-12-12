@@ -7,6 +7,10 @@
 LOI_A11_VENDOR_PATH := vendor/apple/a11
 
 DEVICE_MANIFEST_FILE := $(LOI_A11_VENDOR_PATH)/etc/vintf/manifest.xml
+ifeq ($(TARGET_PRODUCT),lineage_d221)
+DEVICE_MANIFEST_FILE += $(LOI_A11_VENDOR_PATH)/etc/vintf/taptic.xml
+BOARD_VENDOR_SEPOLICY_DIRS += $(LOI_A11_VENDOR_PATH)/sepolicy/d221
+endif
 BOARD_VENDOR_SEPOLICY_DIRS += $(LOI_A11_VENDOR_PATH)/sepolicy/vendor
 BOARD_VENDOR_SEPOLICY_DIRS += hardware/linaro/libpm/sepolicy/thermal
 BOARD_WLAN_DEVICE := emulator

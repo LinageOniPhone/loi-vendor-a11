@@ -27,7 +27,7 @@ Orchard states as of the catalog in this workspace (W = working, U = untested, M
 | touch-buttons | touch U / W, buttons W / W | apple_hidspi_ts, macsmc-input | evdev to InputFlinger | kernel only |
 | audio-mic | audio_output, audio_input: M / M | none | audio.core | planned |
 | camera-isp | camera: M / M | no H10ISP driver | camera.provider | planned |
-| haptics | no Orchard feature | no Taptic driver | vibrator | planned |
+| haptics | no Orchard feature | AOP SPUApp and speaker PCM | IVibrator v4 in audio service | d221 experimental |
 | cellular-gnss | cellular: M / M | no baseband transport | gnss, radio | planned |
 | video-codec | video_decode_hevc: M / M | none | media.c2 (software Codec2 from the GSI) | planned |
 

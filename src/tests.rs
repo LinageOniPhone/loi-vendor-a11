@@ -12,9 +12,10 @@ use crate::validate::{problems, validate};
 use crate::vendor::{BOARD_PATH, FSTAB_PATH, INIT_PATH, MAKEFILE_PATH, UEVENTD_PATH, VINTF_PATH};
 
 const FILE_CONTEXTS: &str = "sepolicy/vendor/file_contexts";
-const TREE_FILES: [&str; 12] = [
+const TREE_FILES: [&str; 13] = [
     REGISTRY_PATH,
     VINTF_PATH,
+    "etc/vintf/taptic.xml",
     MAKEFILE_PATH,
     FSTAB_PATH,
     INIT_PATH,
@@ -74,12 +75,12 @@ fn shipped_tree_is_consistent() {
             "android.hardware.power",
             "android.hardware.sensors",
             "android.hardware.thermal",
+            "android.hardware.vibrator",
             "android.hardware.wifi",
         ]
     );
     for planned in [
         "android.hardware.camera.provider",
-        "android.hardware.vibrator",
         "android.hardware.gnss",
         "android.hardware.radio.modem",
     ] {
@@ -107,9 +108,9 @@ fn withheld_hal_in_vintf_is_rejected() {
         t.path(),
         VINTF_PATH,
         "</manifest>",
-        "<hal format=\"aidl\"><name>android.hardware.vibrator</name></hal></manifest>",
+        "<hal format=\"aidl\"><name>android.hardware.gnss</name></hal></manifest>",
     );
-    assert_problem(t.path(), "vibrator, which is withheld");
+    assert_problem(t.path(), "gnss, which is withheld");
     edit(
         t.path(),
         VINTF_PATH,
@@ -141,12 +142,12 @@ fn advertising_without_a_driver_is_rejected() {
     edit(
         t.path(),
         REGISTRY_PATH,
-        "status = \"withheld\"\naidl = [\"android.hardware.vibrator\"]\npackages = []",
-        "status = \"advertised\"\naidl = [\"android.hardware.vibrator\"]\npackages = [\"x\"]",
+        r#"kernel_drivers = ["aop-spuapp", "t8020-speakers"]"#,
+        "kernel_drivers = []",
     );
     assert_problem(
         t.path(),
-        "haptics: hal.status = advertised needs an Orchard feature",
+        "haptics: hal.status = advertised needs the kernel drivers",
     );
 }
 
