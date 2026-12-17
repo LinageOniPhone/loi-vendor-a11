@@ -83,7 +83,7 @@ resume = "working"
 [bridge.hal]
 status = "advertised"
 aidl = ["android.hardware.power"]
-packages = ["android.hardware.power-service.example"]
+packages = ["android.hardware.power-service.example", "loi-kexec-stage"]
 
 [[bridge]]
 name = "battery-health"
@@ -260,21 +260,41 @@ packages = ["com.android.hardware.audio"]
 reason = "d221 only: IVibrator shares the primary speaker PCM via the audio HAL"
 
 [[bridge]]
-name = "cellular-gnss"
-orchard_features = ["cellular"]
+name = "cellular"
+orchard_features = []
+kernel_drivers = ["pcie-apple-h9p (port 2 baseband)", "iosm (Intel XMM7480 / ice17)"]
+firmware = []
+sysfs = ["class/wwan"]
+fallback = "Wi-Fi only until ICE17 firmware and live BBTicket are staged"
+[bridge.hal]
+status = "advertised"
+aidl = [
+    "android.hardware.radio.config",
+    "android.hardware.radio.data",
+    "android.hardware.radio.ims",
+    "android.hardware.radio.ims.media",
+    "android.hardware.radio.messaging",
+    "android.hardware.radio.modem",
+    "android.hardware.radio.network",
+    "android.hardware.radio.sap",
+    "android.hardware.radio.sim",
+    "android.hardware.radio.voice",
+]
+packages = ["android.hardware.radio-service.apple-ice"]
+reason = "d221 Intel XMM7480 over local iosm/pcie patches and native AIDL V5 Radio HAL"
+
+[[bridge]]
+name = "gnss"
+orchard_features = []
 kernel_drivers = []
 firmware = []
 sysfs = []
 fallback = "Wi-Fi network location only"
-[bridge.orchard.d22]
-cellular = "missing"
-[bridge.orchard.d221]
-cellular = "missing"
 [bridge.hal]
 status = "withheld"
-aidl = ["android.hardware.gnss", "android.hardware.radio.modem"]
+aidl = ["android.hardware.gnss"]
 packages = []
-reason = "GNSS lives in the baseband; no baseband transport or driver exists"
+reason = "GNSS lives on uart2 bcm4773 / baseband; no Linux GNSS HAL driver yet"
 
 [[bridge]]
 name = "video-codec"

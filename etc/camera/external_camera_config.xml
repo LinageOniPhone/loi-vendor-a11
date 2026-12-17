@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- d221: the H10 ISP's three cameras (t8010_isp) through the AOSP external camera provider,
+     patched for NV12 in patches/0008. Camera ids are the video node numbers: 0 rear,
+     1 telephoto, 2 front. -->
+<ExternalCamera>
+    <Provider>
+        <CameraIdOffset>0</CameraIdOffset>
+        <!-- Required even when empty: without it the parser skips <Device> below -->
+        <ignore/>
+    </Provider>
+    <Device>
+        <!-- The ISP's NV12 frames are 1.5 bytes per pixel; 1080p JPEGs stay well under this -->
+        <MaxJpegBufferSize bytes="6291456"/>
+        <NumVideoBuffers count="4"/>
+        <NumStillBuffers count="2"/>
+        <!-- The composer (SurfaceFlinger on Mesa) aborts on YUV textures: previews get RGBA -->
+        <RgbaPreview enabled="true"/>
+        <FpsList>
+            <Limit width="1920" height="1200" fpsBound="30.0"/>
+        </FpsList>
+    </Device>
+</ExternalCamera>

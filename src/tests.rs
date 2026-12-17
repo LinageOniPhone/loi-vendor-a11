@@ -12,10 +12,11 @@ use crate::validate::{problems, validate};
 use crate::vendor::{BOARD_PATH, FSTAB_PATH, INIT_PATH, MAKEFILE_PATH, UEVENTD_PATH, VINTF_PATH};
 
 const FILE_CONTEXTS: &str = "sepolicy/vendor/file_contexts";
-const TREE_FILES: [&str; 13] = [
+const TREE_FILES: [&str; 14] = [
     REGISTRY_PATH,
     VINTF_PATH,
     "etc/vintf/taptic.xml",
+    "hal/radio/android.hardware.radio-service.apple-ice.xml",
     MAKEFILE_PATH,
     FSTAB_PATH,
     INIT_PATH,
@@ -73,6 +74,16 @@ fn shipped_tree_is_consistent() {
             "android.hardware.health",
             "android.hardware.light",
             "android.hardware.power",
+            "android.hardware.radio.config",
+            "android.hardware.radio.data",
+            "android.hardware.radio.ims",
+            "android.hardware.radio.ims.media",
+            "android.hardware.radio.messaging",
+            "android.hardware.radio.modem",
+            "android.hardware.radio.network",
+            "android.hardware.radio.sap",
+            "android.hardware.radio.sim",
+            "android.hardware.radio.voice",
             "android.hardware.sensors",
             "android.hardware.thermal",
             "android.hardware.vibrator",
@@ -82,7 +93,6 @@ fn shipped_tree_is_consistent() {
     for planned in [
         "android.hardware.camera.provider",
         "android.hardware.gnss",
-        "android.hardware.radio.modem",
     ] {
         assert!(
             s.withheld.iter().any(|w| w == planned),
@@ -249,11 +259,12 @@ fn stage_installs_vendor_paths_and_bundle() {
         "etc/thermal.json",
         "etc/wifi/wpa_supplicant_overlay.conf",
         "etc/vintf/manifest.xml",
+        "bin/loi-bb-boot.sh",
         "firmware/brcm/BCM.apple,d221.hcd",
     ] {
         assert!(out.path().join(rel).is_file(), "{rel} not staged");
     }
-    assert_eq!((r.config_files, r.firmware_files), (9, 1));
+    assert_eq!((r.config_files, r.firmware_files), (10, 1));
     assert_eq!(r.board.as_deref(), Some("d221"));
     assert!(
         r.missing_firmware

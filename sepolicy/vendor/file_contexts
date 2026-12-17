@@ -1,9 +1,13 @@
 # Apple A11 (iPhone X d22/d221) vendor file contexts.
 # Block devices: the GPT names written by the loi partition planner (see etc/fstab.apple_a11);
 # ueventd links them under /dev/block/by-name for androidboot.boot_devices=soc/259cc0000.nvme.
+/dev/block/by-name/loi_boot        u:object_r:boot_block_device:s0
 /dev/block/by-name/loi_system      u:object_r:system_block_device:s0
 /dev/block/by-name/loi_vendor      u:object_r:vendor_block_device:s0
 /dev/block/by-name/loi_userdata    u:object_r:userdata_block_device:s0
+
+# Intel XMM7480 / Apple ICE17 WWAN character ports (AT / ARI / MBIM).
+/dev/wwan.*                        u:object_r:radio_device:s0
 
 # DRM/KMS (Apple DCP-less ADBE display, simpledrm fallback, T8015 GPU render node).
 /dev/dri(/.*)?                     u:object_r:gpu_device:s0
@@ -12,6 +16,7 @@
 /(vendor|system/vendor)/bin/hw/android\.hardware\.composer\.hwc3-service\.drm           u:object_r:hal_graphics_composer_default_exec:s0
 /(vendor|system/vendor)/bin/hw/android\.hardware\.graphics\.allocator-service\.minigbm  u:object_r:hal_graphics_allocator_default_exec:s0
 /(vendor|system/vendor)/bin/hw/android\.hardware\.lights-service\.apple               u:object_r:hal_light_default_exec:s0
+/(vendor|system/vendor)/bin/hw/android\.hardware\.radio-service\.apple-ice            u:object_r:hal_radio_default_exec:s0
 
 # Same-process HALs loaded into every app: gralloc mapper, ANGLE GLES, SwiftShader Vulkan.
 /(vendor|system/vendor)/lib(64)?/hw/mapper\.minigbm\.so          u:object_r:same_process_hal_file:s0

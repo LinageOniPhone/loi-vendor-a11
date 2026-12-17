@@ -1,0 +1,11 @@
+cc_binary {
+    name: "loi-kexec-stage",
+    vendor: true,
+    srcs: ["loi-kexec-stage.c"],
+    shared_libs: ["libz"],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+}

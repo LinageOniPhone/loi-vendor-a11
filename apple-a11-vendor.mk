@@ -15,6 +15,7 @@ PRODUCT_PACKAGES += \
     android.hardware.health-service.example \
     android.hardware.lights-service.apple \
     android.hardware.power-service.example \
+    android.hardware.radio-service.apple-ice \
     android.hardware.security.keymint-service \
     android.hardware.sensors-service.multihal \
     android.hardware.sensors@2.1-impl.apple-aop \
@@ -25,6 +26,7 @@ PRODUCT_PACKAGES += \
     libEGL_angle \
     libGLESv1_CM_angle \
     libGLESv2_angle \
+    loi-kexec-stage \
     mapper.minigbm \
     mesa3d \
     vulkan.pastel \
@@ -48,6 +50,7 @@ PRODUCT_COPY_FILES += \
     frameworks/av/services/audiopolicy/config/r_submix_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/r_submix_audio_policy_configuration.xml \
     frameworks/av/services/audiopolicy/config/bluetooth_with_le_audio_policy_configuration_7_0.xml:$(TARGET_COPY_OUT_VENDOR)/etc/bluetooth_with_le_audio_policy_configuration_7_0.xml \
     $(LOI_A11_VENDOR_PATH)/etc/primary_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/primary_audio_policy_configuration.xml \
+    $(LOI_A11_VENDOR_PATH)/tools/cellular/loi-bb-boot.sh:$(TARGET_COPY_OUT_VENDOR)/bin/loi-bb-boot.sh \
     device/google/cuttlefish/shared/config/audio/policy/audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio_policy_configuration.xml
 
 # Private firmware is never committed. Stage the verified Orchard bundle from loi-cli
@@ -138,4 +141,10 @@ endif
 
 # The swcodec APEX registers IComponentStore/software over AIDL. HIDL
 # discovery leaves only in-process AAC, so SoundPool cannot decode Ogg.
-PRODUCT_VENDOR_PROPERTIES += media.c2.hal.selection=aidl
+PRODUCT_VENDOR_PROPERTIES += \
+    media.c2.hal.selection=aidl \
+    vendor.loi.radio.at_device=/dev/wwan0at0 \
+    vendor.loi.radio.data_iface=wwan% \
+    ro.telephony.default_network=9,9 \
+    telephony.lteOnCdmaDevice=0 \
+    ro.radio.noril=no

@@ -18,6 +18,9 @@ firmware_directories /vendor/firmware/
 # bluetooth (hci_uart serdev + rfkill control)
 /dev/rfkill               0660   bluetooth  bluetooth
 
+# cellular baseband (Intel XMM7480 / ice17 over iosm WWAN)
+/dev/wwan*                0660   radio      radio
+
 # Apple AOP buffered sensors, read by the system-UID Sensors Multi-HAL.
 /dev/iio:device*          0660   system     system
 /sys/bus/iio/devices/iio:device*   buffer/enable                  0660   system   system

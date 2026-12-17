@@ -80,7 +80,9 @@ pub fn problems(root: &Path, orchard: Option<&Path>) -> Result<(Registry, Vec<St
     let reg = Registry::load(root)?;
     let mut p = Vec::new();
     check_registry(&reg, &mut p);
-    let manifests = read(root, VINTF_PATH)? + &read(root, "etc/vintf/taptic.xml")?;
+    let manifests = read(root, VINTF_PATH)?
+        + &read(root, "etc/vintf/taptic.xml")?
+        + &read(root, "hal/radio/android.hardware.radio-service.apple-ice.xml")?;
     check_vintf(&reg, &manifests, &mut p);
     check_makefile(
         root,
