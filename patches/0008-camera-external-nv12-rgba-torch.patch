@@ -1,0 +1,445 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LinageOniPhone Contributors <loi@localhost>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH] camera: external: support NV12, RGBA previews, Apple ISP facing/orientation, and rear torch
+
+Enable AOSP's ExternalCameraProvider/ExternalCameraDevice to drive Apple
+H10 ISP (t8010_isp) V4L2 video nodes:
+- Accept V4L2_PIX_FMT_NV12 alongside MJPEG and convert NV12 -> I420 using
+  the negotiated V4L2 bytesperline stride.
+- Add <RgbaPreview enabled="true"/> support to output RGBA_8888 preview
+  buffers for GPU/composer streams when SurfaceFlinger on Mesa cannot
+  sample YUV textures.
+- Map Apple ISP sysfs node names ("Front camera", "Rear camera",
+  "Telephoto camera") to front/back lens facing and 270/90 orientation.
+- Wire setTorchMode() and TorchStatusCallback to
+  /sys/class/leds/white:flash/brightness on "Rear camera".
+---
+diff --git a/camera/device/default/ExternalCameraDevice.cpp b/camera/device/default/ExternalCameraDevice.cpp
+index 8e84748..3971453 100644
+--- a/camera/device/default/ExternalCameraDevice.cpp
++++ b/camera/device/default/ExternalCameraDevice.cpp
+@@ -23,6 +23,8 @@
+ #include <aidl/android/hardware/camera/common/Status.h>
+ #include <convert.h>
+ #include <linux/videodev2.h>
++#include <unistd.h>
++#include <fstream>
+ #include <regex>
+ #include <set>
+ 
+@@ -39,8 +41,21 @@ namespace {
+ // Other formats to consider in the future:
+ // * V4L2_PIX_FMT_YVU420 (== YV12)
+ // * V4L2_PIX_FMT_YVYU (YVYU: can be converted to YV12 or other YUV420_888 formats)
+-const std::array<uint32_t, /*size*/ 2> kSupportedFourCCs{
+-        {V4L2_PIX_FMT_MJPEG, V4L2_PIX_FMT_Z16}};  // double braces required in C++11
++// NV12: raw output of SoC ISPs such as Apple's H10 (t8010_isp)
++const std::array<uint32_t, /*size*/ 3> kSupportedFourCCs{
++        {V4L2_PIX_FMT_MJPEG, V4L2_PIX_FMT_Z16, V4L2_PIX_FMT_NV12}};
++
++// The rear flash's LED of the Apple ISP's torch, at the level the torch uses
++constexpr char kTorchLed[] = "/sys/class/leds/white:flash/brightness";
++constexpr char kTorchOnLevel[] = "255";
++
++// The video nodes of a phone's own cameras, as the Apple ISP driver names them
++bool isFrontNode(const std::string& name) {
++    return name == "Front camera";
++}
++bool isRearNode(const std::string& name) {
++    return name == "Rear camera" || name == "Telephoto camera";
++}
+ 
+ constexpr int MAX_RETRY = 5;                  // Allow retry v4l2 open failures a few times.
+ constexpr int OPEN_RETRY_SLEEP_US = 100'000;  // 100ms * MAX_RETRY = 0.5 seconds
+@@ -59,6 +74,17 @@ ExternalCameraDevice::ExternalCameraDevice(const std::string& devicePath,
+     } else {
+         ALOGE("%s: device path match failed for %s", __FUNCTION__, mDevicePath.c_str());
+     }
++    const std::string node = mDevicePath.substr(mDevicePath.rfind('/') + 1);
++    std::ifstream nameFile("/sys/class/video4linux/" + node + "/name");
++    std::getline(nameFile, mNodeName);  // one line; empty if the node has no name
++    if (mNodeName == "Rear camera" && access(kTorchLed, W_OK) == 0) {
++        mTorchBrightnessPath = kTorchLed;
++    }
++}
++
++void ExternalCameraDevice::setTorchStatusCallback(TorchStatusCallback cb) {
++    Mutex::Autolock _l(mLock);
++    mTorchStatusCb = std::move(cb);
+ }
+ 
+ ExternalCameraDevice::~ExternalCameraDevice() {}
+@@ -169,8 +195,27 @@ ndk::ScopedAStatus ExternalCameraDevice::openInjectionSession(
+     return fromStatus(Status::OPERATION_NOT_SUPPORTED);
+ }
+ 
+-ndk::ScopedAStatus ExternalCameraDevice::setTorchMode(bool) {
+-    return fromStatus(Status::OPERATION_NOT_SUPPORTED);
++ndk::ScopedAStatus ExternalCameraDevice::setTorchMode(bool in_on) {
++    using ::aidl::android::hardware::camera::common::TorchModeStatus;
++    TorchStatusCallback cb;
++    {
++        Mutex::Autolock _l(mLock);
++        if (mTorchBrightnessPath.empty()) {
++            return fromStatus(Status::OPERATION_NOT_SUPPORTED);
++        }
++        std::ofstream led(mTorchBrightnessPath);
++        led << (in_on ? kTorchOnLevel : "0") << std::flush;
++        if (!led) {
++            ALOGE("%s: writing %s failed: %s", __FUNCTION__, mTorchBrightnessPath.c_str(),
++                  strerror(errno));
++            return fromStatus(Status::INTERNAL_ERROR);
++        }
++        cb = mTorchStatusCb;
++    }
++    if (cb) {
++        cb(in_on ? TorchModeStatus::AVAILABLE_ON : TorchModeStatus::AVAILABLE_OFF);
++    }
++    return fromStatus(Status::OK);
+ }
+ 
+ ndk::ScopedAStatus ExternalCameraDevice::turnOnTorchWithStrengthLevel(int32_t) {
+@@ -332,6 +377,7 @@ status_t ExternalCameraDevice::initAvailableCapabilities(
+                 hasDepth = true;
+                 break;
+             case V4L2_PIX_FMT_MJPEG:
++            case V4L2_PIX_FMT_NV12:
+                 hasColor = true;
+                 break;
+             default:
+@@ -392,7 +438,8 @@ status_t ExternalCameraDevice::initDefaultCharsKeys(
+     UPDATE(ANDROID_EDGE_AVAILABLE_EDGE_MODES, &edgeMode, 1);
+ 
+     // android.flash
+-    const uint8_t flashInfo = ANDROID_FLASH_INFO_AVAILABLE_FALSE;
++    const uint8_t flashInfo = mTorchBrightnessPath.empty() ? ANDROID_FLASH_INFO_AVAILABLE_FALSE
++                                                           : ANDROID_FLASH_INFO_AVAILABLE_TRUE;
+     UPDATE(ANDROID_FLASH_INFO_AVAILABLE, &flashInfo, 1);
+ 
+     // android.hotPixel
+@@ -420,7 +467,9 @@ status_t ExternalCameraDevice::initDefaultCharsKeys(
+     const uint8_t opticalStabilizationMode = ANDROID_LENS_OPTICAL_STABILIZATION_MODE_OFF;
+     UPDATE(ANDROID_LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION, &opticalStabilizationMode, 1);
+ 
+-    const uint8_t facing = ANDROID_LENS_FACING_EXTERNAL;
++    const uint8_t facing = isFrontNode(mNodeName)  ? ANDROID_LENS_FACING_FRONT
++                           : isRearNode(mNodeName) ? ANDROID_LENS_FACING_BACK
++                                                   : ANDROID_LENS_FACING_EXTERNAL;
+     UPDATE(ANDROID_LENS_FACING, &facing, 1);
+ 
+     // android.noiseReduction
+@@ -473,7 +522,10 @@ status_t ExternalCameraDevice::initDefaultCharsKeys(
+     // natural display orientation. For devices with natural landscape display (ex: tablet/TV), the
+     // orientation should be 0. For devices with natural portrait display (phone), the orientation
+     // should be 270.
+-    const int32_t orientation = mCfg.orientation;
++    // A phone's own cameras: rear sensors sit at 90 degrees, front ones at 270
++    const int32_t orientation = isFrontNode(mNodeName)  ? 270
++                                : isRearNode(mNodeName) ? 90
++                                                        : mCfg.orientation;
+     UPDATE(ANDROID_SENSOR_ORIENTATION, &orientation, 1);
+ 
+     // android.shading
+@@ -633,6 +685,7 @@ status_t ExternalCameraDevice::initOutputCharsKeys(
+ 
+     bool hasDepth = false;
+     bool hasColor = false;
++    uint32_t colorFourcc = 0;  // MJPEG if offered, else NV12
+ 
+     // For V4L2_PIX_FMT_Z16
+     std::array<int, /*size*/ 1> halDepthFormats{{HAL_PIXEL_FORMAT_Y16}};
+@@ -646,7 +699,11 @@ status_t ExternalCameraDevice::initOutputCharsKeys(
+                 hasDepth = true;
+                 break;
+             case V4L2_PIX_FMT_MJPEG:
++            case V4L2_PIX_FMT_NV12:
+                 hasColor = true;
++                if (colorFourcc != V4L2_PIX_FMT_MJPEG) {
++                    colorFourcc = supportedFormat.fourcc;
++                }
+                 break;
+             default:
+                 ALOGW("%s: format %c%c%c%c is not supported!", __FUNCTION__,
+@@ -670,7 +727,7 @@ status_t ExternalCameraDevice::initOutputCharsKeys(
+     }
+     if (hasColor) {
+         status_t ret =
+-                initOutputCharsKeysByFormat(metadata, V4L2_PIX_FMT_MJPEG, halFormats,
++                initOutputCharsKeysByFormat(metadata, colorFourcc, halFormats,
+                                             ANDROID_SCALER_AVAILABLE_STREAM_CONFIGURATIONS_OUTPUT,
+                                             ANDROID_SCALER_AVAILABLE_STREAM_CONFIGURATIONS,
+                                             ANDROID_SCALER_AVAILABLE_MIN_FRAME_DURATIONS,
+diff --git a/camera/device/default/ExternalCameraDevice.h b/camera/device/default/ExternalCameraDevice.h
+index bcae194..134f0d4 100644
+--- a/camera/device/default/ExternalCameraDevice.h
++++ b/camera/device/default/ExternalCameraDevice.h
+@@ -19,7 +19,9 @@
+ 
+ #include <ExternalCameraDeviceSession.h>
+ #include <ExternalCameraUtils.h>
++#include <aidl/android/hardware/camera/common/TorchModeStatus.h>
+ #include <aidl/android/hardware/camera/device/BnCameraDevice.h>
++#include <functional>
+ 
+ namespace android {
+ namespace hardware {
+@@ -66,6 +68,11 @@ class ExternalCameraDevice : public BnCameraDevice {
+     // Caller must use this method to check if CameraDevice ctor failed
+     bool isInitFailed();
+ 
++    // Where setTorchMode reports the torch's new state (the provider's callback)
++    using TorchStatusCallback =
++            std::function<void(::aidl::android::hardware::camera::common::TorchModeStatus)>;
++    void setTorchStatusCallback(TorchStatusCallback cb);
++
+     // Device version to be used by the external camera provider.
+     // Should be of the form <major>.<minor>
+     static std::string kDeviceVersion;
+@@ -132,6 +139,12 @@ class ExternalCameraDevice : public BnCameraDevice {
+     std::vector<SupportedV4L2Format> mSupportedFormats;
+     CroppingType mCroppingType;
+ 
++    // A camera an Apple ISP names in sysfs ("Rear camera", "Front camera", "Telephoto camera"):
++    // its facing and sensor orientation, and the rear's torch LED
++    std::string mNodeName;
++    std::string mTorchBrightnessPath;  // empty: no torch
++    TorchStatusCallback mTorchStatusCb;
++
+     std::weak_ptr<ExternalCameraDeviceSession> mSession =
+             std::weak_ptr<ExternalCameraDeviceSession>();
+ 
+diff --git a/camera/device/default/ExternalCameraDeviceSession.cpp b/camera/device/default/ExternalCameraDeviceSession.cpp
+index 4e90a67..47a958c 100644
+--- a/camera/device/default/ExternalCameraDeviceSession.cpp
++++ b/camera/device/default/ExternalCameraDeviceSession.cpp
+@@ -447,15 +447,23 @@ ScopedAStatus ExternalCameraDeviceSession::configureStreams(
+                 // No override
+                 out[i].overrideFormat = in_requestedConfiguration.streams[i].format;
+                 break;
+-            case PixelFormat::IMPLEMENTATION_DEFINED:
++            case PixelFormat::IMPLEMENTATION_DEFINED: {
+                 // Implementation Defined
+                 // This should look at the Stream's dataspace flag to determine the format or leave
+                 // it as is if the rest of the system knows how to handle a private format. To keep
+-                // this HAL generic, this is being overridden to YUV420
+-                out[i].overrideFormat = PixelFormat::YCBCR_420_888;
++                // this HAL generic, this is being overridden to YUV420, or to RGBA for a preview
++                // when the config asks for it
++                const int64_t usage = static_cast<int64_t>(in_requestedConfiguration.streams[i].usage);
++                const bool display =
++                        usage & (static_cast<int64_t>(BufferUsage::GPU_TEXTURE) |
++                                 static_cast<int64_t>(BufferUsage::COMPOSER_OVERLAY));
++                const bool encoder = usage & static_cast<int64_t>(BufferUsage::VIDEO_ENCODER);
++                out[i].overrideFormat = mCfg.rgbaPreview && display && !encoder
++                                                ? PixelFormat::RGBA_8888
++                                                : PixelFormat::YCBCR_420_888;
+                 // Save overridden format in mStreamMap
+                 mStreamMap[in_requestedConfiguration.streams[i].id].format = out[i].overrideFormat;
+-                break;
++            } break;
+             default:
+                 ALOGE("%s: unsupported format 0x%x", __FUNCTION__,
+                       in_requestedConfiguration.streams[i].format);
+@@ -1108,6 +1116,7 @@ int ExternalCameraDeviceSession::configureV4l2StreamLocked(const SupportedV4L2Fo
+         bufferSize = expectedMaxBufferSize;
+     }
+     mMaxV4L2BufferSize = bufferSize;
++    mV4l2Stride = fmt.fmt.pix.bytesperline;
+ 
+     const double kDefaultFps = 30.0;
+     double fps = std::numeric_limits<double>::max();
+@@ -1308,9 +1317,11 @@ std::unique_ptr<V4L2Frame> ExternalCameraDeviceSession::dequeueV4l2FrameLocked(n
+         mNumDequeuedV4l2Buffers++;
+     }
+ 
+-    return std::make_unique<V4L2Frame>(mV4l2StreamingFmt.width, mV4l2StreamingFmt.height,
+-                                       mV4l2StreamingFmt.fourcc, buffer.index, mV4l2Fd.get(),
+-                                       buffer.bytesused, buffer.m.offset);
++    auto frame = std::make_unique<V4L2Frame>(mV4l2StreamingFmt.width, mV4l2StreamingFmt.height,
++                                             mV4l2StreamingFmt.fourcc, buffer.index, mV4l2Fd.get(),
++                                             buffer.bytesused, buffer.m.offset);
++    frame->mStride = mV4l2Stride;
++    return frame;
+ }
+ 
+ void ExternalCameraDeviceSession::enqueueV4l2Frame(const std::shared_ptr<V4L2Frame>& frame) {
+@@ -2778,7 +2789,9 @@ bool ExternalCameraDeviceSession::OutputThread::threadLoop() {
+         return false;
+     };
+ 
+-    if (req->frameIn->mFourcc != V4L2_PIX_FMT_MJPEG && req->frameIn->mFourcc != V4L2_PIX_FMT_Z16) {
++    const bool isNv12 = req->frameIn->mFourcc == V4L2_PIX_FMT_NV12;
++    if (req->frameIn->mFourcc != V4L2_PIX_FMT_MJPEG && req->frameIn->mFourcc != V4L2_PIX_FMT_Z16 &&
++        !isNv12) {
+         return onDeviceError("%s: do not support V4L2 format %c%c%c%c", __FUNCTION__,
+                              req->frameIn->mFourcc & 0xFF, (req->frameIn->mFourcc >> 8) & 0xFF,
+                              (req->frameIn->mFourcc >> 16) & 0xFF,
+@@ -2826,7 +2839,7 @@ bool ExternalCameraDeviceSession::OutputThread::threadLoop() {
+     }
+ 
+     // TODO: in some special case maybe we can decode jpg directly to gralloc output?
+-    if (req->frameIn->mFourcc == V4L2_PIX_FMT_MJPEG) {
++    if (req->frameIn->mFourcc == V4L2_PIX_FMT_MJPEG || isNv12) {
+         ATRACE_BEGIN("MJPGtoI420");
+         res = 0;
+         if (mCameraMuted) {
+@@ -2837,6 +2850,20 @@ bool ExternalCameraDeviceSession::OutputThread::threadLoop() {
+                     static_cast<uint8_t*>(mYu12FrameLayout.cr), mYu12FrameLayout.cStride, 0, 0,
+                     mYu12Frame->mWidth, mYu12Frame->mHeight, mYu12Frame->mWidth,
+                     mYu12Frame->mHeight, libyuv::kRotate0, libyuv::FOURCC_RAW);
++        } else if (isNv12) {
++            // Raw NV12 (e.g. an ISP): Y plane, then interleaved UV at stride * height
++            const int w = mYu12Frame->mWidth, h = mYu12Frame->mHeight;
++            const int stride = req->frameIn->mStride ? req->frameIn->mStride : w;
++            if (inDataSize < static_cast<size_t>(stride) * h * 3 / 2) {
++                res = -EINVAL;
++            } else {
++                res = libyuv::NV12ToI420(
++                        inData, stride, inData + static_cast<size_t>(stride) * h, stride,
++                        static_cast<uint8_t*>(mYu12FrameLayout.y), mYu12FrameLayout.yStride,
++                        static_cast<uint8_t*>(mYu12FrameLayout.cb), mYu12FrameLayout.cStride,
++                        static_cast<uint8_t*>(mYu12FrameLayout.cr), mYu12FrameLayout.cStride, w,
++                        h);
++            }
+         } else {
+             res = libyuv::MJPGToI420(
+                     inData, inDataSize, static_cast<uint8_t*>(mYu12FrameLayout.y),
+@@ -2976,6 +3003,49 @@ bool ExternalCameraDeviceSession::OutputThread::threadLoop() {
+                     halBuf.acquireFence = relFence;
+                 }
+             } break;
++            case PixelFormat::RGBA_8888: {  // a preview (rgbaPreview)
++                YCbCrLayout cropAndScaled;
++                ATRACE_BEGIN("cropAndScaleLocked");
++                int ret = cropAndScaleLocked(mYu12Frame, Size{halBuf.width, halBuf.height},
++                                             &cropAndScaled);
++                ATRACE_END();
++                if (ret != 0) {
++                    lk.unlock();
++                    return onDeviceError("%s: crop and scale failed!", __FUNCTION__);
++                }
++                uint32_t stride = 0;
++                if (sHandleImporter.getMonoPlanarStrideBytes(*(halBuf.bufPtr), &stride) != OK ||
++                    stride < halBuf.width * 4) {
++                    lk.unlock();
++                    return onDeviceError("%s: no stride for RGBA buffer", __FUNCTION__);
++                }
++                android::Rect outRect{0, 0, static_cast<int32_t>(halBuf.width),
++                                      static_cast<int32_t>(halBuf.height)};
++                void* out = sHandleImporter.lock(*(halBuf.bufPtr),
++                                                 static_cast<uint64_t>(halBuf.usage), outRect);
++                if (out == nullptr) {
++                    lk.unlock();
++                    return onDeviceError("%s: lock RGBA buffer failed", __FUNCTION__);
++                }
++                // RGBA_8888 is R, G, B, A in memory: libyuv's ABGR (named by 32-bit word order)
++                ATRACE_BEGIN("I420ToABGR");
++                ret = libyuv::I420ToABGR(static_cast<uint8_t*>(cropAndScaled.y),
++                                         cropAndScaled.yStride,
++                                         static_cast<uint8_t*>(cropAndScaled.cb),
++                                         cropAndScaled.cStride,
++                                         static_cast<uint8_t*>(cropAndScaled.cr),
++                                         cropAndScaled.cStride, static_cast<uint8_t*>(out), stride,
++                                         halBuf.width, halBuf.height);
++                ATRACE_END();
++                int relFence = sHandleImporter.unlock(*(halBuf.bufPtr));
++                if (relFence >= 0) {
++                    halBuf.acquireFence = relFence;
++                }
++                if (ret != 0) {
++                    lk.unlock();
++                    return onDeviceError("%s: RGBA conversion failed!", __FUNCTION__);
++                }
++            } break;
+             default:
+                 lk.unlock();
+                 return onDeviceError("%s: unknown output format %x", __FUNCTION__, halBuf.format);
+diff --git a/camera/device/default/ExternalCameraDeviceSession.h b/camera/device/default/ExternalCameraDeviceSession.h
+index 7fee1a4..c9122b5 100644
+--- a/camera/device/default/ExternalCameraDeviceSession.h
++++ b/camera/device/default/ExternalCameraDeviceSession.h
+@@ -338,6 +338,7 @@ class ExternalCameraDeviceSession : public BnCameraDeviceSession, public OutputT
+     std::condition_variable mV4L2BufferReturned;
+     size_t mNumDequeuedV4l2Buffers = 0;
+     uint32_t mMaxV4L2BufferSize = 0;
++    uint32_t mV4l2Stride = 0;  // VIDIOC_S_FMT's bytesperline
+ 
+     // Not protected by mLock (but might be used when mLock is locked)
+     std::shared_ptr<OutputThread> mOutputThread;
+diff --git a/camera/device/default/ExternalCameraUtils.cpp b/camera/device/default/ExternalCameraUtils.cpp
+index 2dc3c77..f4d2852 100644
+--- a/camera/device/default/ExternalCameraUtils.cpp
++++ b/camera/device/default/ExternalCameraUtils.cpp
+@@ -133,6 +133,9 @@ ExternalCameraConfig ExternalCameraConfig::loadFromCfg(const char* cfgPath) {
+         }
+     }
+ 
++    XMLElement* rgbaPreview = deviceCfg->FirstChildElement("RgbaPreview");
++    ret.rgbaPreview = rgbaPreview != nullptr && rgbaPreview->BoolAttribute("enabled", false);
++
+     XMLElement* depth = deviceCfg->FirstChildElement("Depth16Supported");
+     if (depth == nullptr) {
+         ret.depthEnabled = false;
+@@ -220,6 +223,7 @@ ExternalCameraConfig::ExternalCameraConfig()
+       numVideoBuffers(kDefaultNumVideoBuffer),
+       numStillBuffers(kDefaultNumStillBuffer),
+       depthEnabled(false),
++      rgbaPreview(false),
+       orientation(kDefaultOrientation) {
+     fpsLimits.push_back({/* size */ {/* width */ 640, /* height */ 480}, /* fpsUpperBound */ 30.0});
+     fpsLimits.push_back({/* size */ {/* width */ 1280, /* height */ 720}, /* fpsUpperBound */ 7.5});
+diff --git a/camera/device/default/ExternalCameraUtils.h b/camera/device/default/ExternalCameraUtils.h
+index d434905..bd341e4 100644
+--- a/camera/device/default/ExternalCameraUtils.h
++++ b/camera/device/default/ExternalCameraUtils.h
+@@ -94,6 +94,10 @@ struct ExternalCameraConfig {
+     // Indication that the device connected supports depth output
+     bool depthEnabled;
+ 
++    // Give previews (GPU or composer, not encoder) RGBA buffers instead of YUV, for devices
++    // whose composer cannot sample YUV
++    bool rgbaPreview;
++
+     struct FpsLimitation {
+         Size size;
+         double fpsUpperBound;
+@@ -142,6 +146,8 @@ struct Frame : public std::enable_shared_from_this<Frame> {
+     const int32_t mWidth;
+     const int32_t mHeight;
+     const uint32_t mFourcc;
++    // Bytes per line of the Y and UV planes of a raw NV12 frame; 0: the width
++    uint32_t mStride = 0;
+ 
+     // getData might involve map/allocation
+     virtual int getData(uint8_t** outData, size_t* dataSize) = 0;
+diff --git a/camera/provider/default/ExternalCameraProvider.cpp b/camera/provider/default/ExternalCameraProvider.cpp
+index 54875ab..a3adc0f 100644
+--- a/camera/provider/default/ExternalCameraProvider.cpp
++++ b/camera/provider/default/ExternalCameraProvider.cpp
+@@ -35,6 +35,7 @@ namespace provider {
+ namespace implementation {
+ 
+ using ::aidl::android::hardware::camera::common::Status;
++using ::aidl::android::hardware::camera::common::TorchModeStatus;
+ using ::android::hardware::camera::device::implementation::ExternalCameraDevice;
+ using ::android::hardware::camera::device::implementation::fromStatus;
+ using ::android::hardware::camera::external::common::ExternalCameraConfig;
+@@ -139,6 +140,17 @@ ndk::ScopedAStatus ExternalCameraProvider::getCameraDeviceInterface(
+         return fromStatus(Status::INTERNAL_ERROR);
+     }
+ 
++    deviceImpl->setTorchStatusCallback([this, in_cameraDeviceName](TorchModeStatus status) {
++        std::shared_ptr<ICameraProviderCallback> cb;
++        {
++            Mutex::Autolock _l(mLock);
++            cb = mCallback;
++        }
++        if (cb != nullptr) {
++            cb->torchModeStatusChange(in_cameraDeviceName, status);
++        }
++    });
++
+     IF_ALOGV() {
+         int interfaceVersion;
+         deviceImpl->getInterfaceVersion(&interfaceVersion);
